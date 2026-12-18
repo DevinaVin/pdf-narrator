@@ -48,7 +48,8 @@ export function systemVoices(list: SpeechSynthesisVoice[]): Voice[] {
     const kept = from.filter(keep)
     return kept.length ? kept : from
   }
-  let voices = list.filter((v, i) => /^en/i.test(v.lang) && list.findIndex((o) => o.voiceURI === v.voiceURI) === i)
+  const english = list.filter((v) => /^en/i.test(v.lang))
+  let voices = english.filter((v, i) => english.findIndex((o) => o.voiceURI === v.voiceURI) === i)
   voices = unlessNoneRemain(voices, (v) => !NOVELTY.has(baseName(v.name)))
   voices = unlessNoneRemain(voices, (v) => !LOW_QUALITY.test(v.name))
   return voices

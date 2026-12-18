@@ -84,7 +84,13 @@ export function createKokoroEngine(mode: KokoroMode): BufferEngine & { dispose()
   return {
     kind: 'buffer',
     voices: () => voices,
-    ready: () => (loading ??= start()),
+    ready() {
+      try {
+        return (loading ??= start())
+      } catch (e) {
+        return Promise.reject(new Error(`The natural voice could not be loaded: ${(e as Error).message}`))
+      }
+    },
     onProgress: (cb) => void listeners.add(cb),
     synthesize(text, voiceId, signal) {
       return new Promise<Clip>((resolve, reject) => {

@@ -80,6 +80,7 @@ describe('checks on what the model is about to say', () => {
 
   it('spots a word that has lost its end, but not a long sentence or a long real word', () => {
     expect(hasEndlessWord('sˈɛvəntˈuːnˈaɪn'.repeat(12))).toBe(true)
+    expect(hasEndlessWord('ˈælfə'.repeat(29).slice(0, 142))).toBe(true) // as measured for a run of α that lost letters
     expect(hasEndlessWord('ðə sˈɛl dᵻvˈaɪdz, '.repeat(30))).toBe(false)
     expect(hasEndlessWord('nˌuːmənˌoʊltɹɐmˌaɪkɹəskˌɑːpɪksˌɪlɪkˌɑːvəlkˌænəkˌoʊnɪˈoʊsɪs')).toBe(false)
   })

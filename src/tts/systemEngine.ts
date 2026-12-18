@@ -16,6 +16,9 @@ const VOICES_WAIT = 3000
 // Chrome forgets to fire `end` when the utterance has been garbage-collected.
 const speaking = new Set<SpeechSynthesisUtterance>()
 
+/** The call that has the device's only voice. */
+let current: AbortController | null = null
+
 /** The device's own voices, spoken by the browser. */
 export function createSystemEngine(): SystemEngine {
   const synth = globalThis.speechSynthesis as SpeechSynthesis | undefined
@@ -36,21 +39,34 @@ export function createSystemEngine(): SystemEngine {
     },
     async speak(text, voiceId, rate, signal) {
       if (signal.aborted) throw abortError()
-      const voice = list().find((v) => v.voiceURI === voiceId)
-      // Falling back to another voice could send the text to an online one.
-      if (!synth || !voice) throw new Error('This voice is not available on this device')
-      const speed = Math.min(10, Math.max(0.1, Number.isNaN(rate) ? 1 : rate))
-      // Chrome cuts some voices off after 15 seconds: about 200 characters at normal speed.
-      for (const piece of splitForVoice(text, Math.round(160 * Math.min(1, speed)))) {
-        if (signal.aborted) throw abortError()
-        if (!/[\p{L}\p{N}\p{S}]/u.test(piece)) continue
-        const utterance = new SpeechSynthesisUtterance(piece)
-        utterance.voice = voice
-        utterance.lang = voice.lang
-        utterance.rate = speed
-        await speakOne(synth, utterance, signal)
+      current?.abort()
+      const mine = (current = new AbortController())
+      const stop = () => mine.abort()
+      signal.addEventListener('abort', stop, { once: true })
+      try {
+        await speakAll(text, voiceId, rate, mine.signal)
+      } finally {
+        signal.removeEventListener('abort', stop)
+        if (current === mine) current = null
       }
     },
+  }
+
+  async function speakAll(text: string, voiceId: string, rate: number, signal: AbortSignal) {
+    const voice = list().find((v) => v.voiceURI === voiceId && /^en/i.test(v.lang))
+    // Falling back to another voice could send the text to an online one.
+    if (!synth || !voice) throw new Error('This voice is not available on this device')
+    const speed = Math.min(10, Math.max(0.1, Number.isNaN(rate) ? 1 : rate))
+    // Chrome cuts some voices off after 15 seconds: about 200 characters at normal speed.
+    for (const piece of splitForVoice(text, Math.round(160 * Math.min(1, speed)))) {
+      if (signal.aborted) throw abortError()
+      if (!/[\p{L}\p{N}\p{S}%&@#]/u.test(piece)) continue
+      const utterance = new SpeechSynthesisUtterance(piece)
+      utterance.voice = voice
+      utterance.lang = voice.lang
+      utterance.rate = speed
+      await speakOne(synth, utterance, signal)
+    }
   }
 }
 
@@ -87,6 +103,7 @@ function speakOne(synth: SpeechSynthesis, utterance: SpeechSynthesisUtterance, s
     utterance.onerror = (e) => finish(new Error(`The device's voice failed: ${e.error}`))
     signal.addEventListener('abort', onAbort, { once: true })
     speaking.add(utterance)
+    synth.resume() // left paused, by this page or another, it would wait for ever
     synth.speak(utterance)
   })
 }

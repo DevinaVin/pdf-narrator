@@ -29,7 +29,11 @@ export type VoiceEngine =
   | {
       kind: 'live'
       voices(): Voice[]
-      /** Resolves when all of `text` has been spoken. Text with nothing to pronounce resolves at once. */
+      /**
+       * Resolves when all of `text` has been spoken. Text with nothing to pronounce resolves at once.
+       * The device has one voice at a time, so a new call replaces one that is still going: the old
+       * one rejects with an AbortError, and aborting it later does not touch the new one.
+       */
       speak(text: string, voiceId: string, rate: number, signal: AbortSignal): Promise<void>
     }
 

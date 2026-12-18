@@ -19,6 +19,8 @@ class Synth extends EventTarget {
   spoken: Utterance[] = []
   getVoices() { return this.list }
   speak(u: Utterance) { this.spoken.push(u); this.speaking = true }
+  pause() { this.paused = true }
+  resume() { this.paused = false }
   cancel = vi.fn(() => {
     this.speaking = false
     this.spoken.at(-1)?.onerror?.({ error: 'interrupted' })
@@ -168,6 +170,54 @@ describe('speak', () => {
     await vi.advanceTimersByTimeAsync(120_000)
     expect(settled).toHaveBeenCalledWith('done')
     expect(synth.cancel).toHaveBeenCalled() // frees the browser's queue for the next sentence
+  })
+
+  it('is replaced by a newer call, which a late abort of the old one leaves alone', async () => {
+    const [old, newer] = [new AbortController(), new AbortController()]
+    const first = speak('The old sentence.', 1, old.signal)
+    const second = speak('The new sentence.', 1, newer.signal)
+    expect(await first).toEqual(aborted)
+    expect(synth.cancel).toHaveBeenCalledTimes(1)
+    old.abort()
+    expect(synth.cancel).toHaveBeenCalledTimes(1)
+    expect(synth.spoken.map((u) => u.text)).toEqual(['The old sentence.', 'The new sentence.'])
+    synth.finish()
+    expect(await second).toBe('done')
+  })
+
+  it('replaces an old call that is between two pieces', async () => {
+    const first = speak('word '.repeat(200))
+    synth.finish()
+    const second = speak('New.')
+    expect(await first).toEqual(aborted)
+    expect(synth.spoken.at(-1)!.text).toBe('New.')
+    synth.finish()
+    expect(await second).toBe('done')
+    expect(synth.spoken).toHaveLength(2)
+  })
+
+  it('speaks even when the browser was left paused', async () => {
+    synth.pause()
+    const result = speak()
+    expect(synth.paused).toBe(false)
+    synth.finish()
+    expect(await result).toBe('done')
+  })
+
+  it('speaks signs that have a name', async () => {
+    for (const sign of ['%', '&', '@', '#']) {
+      void speak(sign)
+      synth.finish()
+      await flush()
+    }
+    expect(synth.spoken.map((u) => u.text)).toEqual(['%', '&', '@', '#'])
+  })
+
+  it('picks the English voice when another language shares its address', async () => {
+    synth.list.unshift({ name: 'Samantha', lang: 'fr-FR', voiceURI: 'sam', localService: true })
+    void speak()
+    expect(synth.spoken[0].lang).toBe('en-US')
+    synth.finish()
   })
 
   it('has nothing to say for punctuation alone', async () => {

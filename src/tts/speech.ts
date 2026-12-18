@@ -15,11 +15,11 @@ export class TooLongError extends Error {
 export const isPronounceable = (phonemes: string) => /[\p{Ll}\p{Lo}]/u.test(phonemes)
 
 /**
- * Whether a word may have lost its end. The pronunciation library drops the rest of a word at 156
- * to 244 sounds, depending on the word. Real words and numbers stay well under 100; long runs of
- * digits or capitals do not.
+ * Whether a word may have lost its end. The pronunciation library drops the rest of a word somewhere
+ * between 142 and 244 sounds, depending on the word. Real words and numbers stay under 100; long
+ * runs of digits, capitals or symbols do not.
  */
-export const hasEndlessWord = (phonemes: string) => /[\p{L}\p{M}]{150}/u.test(phonemes)
+export const hasEndlessWord = (phonemes: string) => /[\p{L}\p{M}]{120}/u.test(phonemes)
 
 const NOTHING_TO_SAY = 0.2 // seconds of silence for text such as "…"
 const QUIET = 0.005 // samples below this are silence

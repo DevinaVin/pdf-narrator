@@ -34,6 +34,10 @@ describe('systemVoices', () => {
     const list = systemVoices([voice('Daniel', 'en-GB', true, 'uri:daniel'), voice('Daniel', 'en-GB', true, 'uri:daniel'), voice('Daniel (Enhanced)', 'en-GB', true, 'uri:daniel+')])
     expect(list.map((v) => v.id)).toEqual(['uri:daniel+', 'uri:daniel'])
   })
+
+  it('keeps an English voice that shares its address with one in another language', () => {
+    expect(labels(voice('Multi', 'fr-FR', true, 'uri:multi'), voice('Multi', 'en-US', true, 'uri:multi'))).toEqual(['Multi (US)'])
+  })
 })
 
 it('offers US and UK Kokoro voices, the default first', () => {

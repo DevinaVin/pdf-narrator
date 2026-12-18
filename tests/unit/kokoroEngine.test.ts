@@ -43,6 +43,17 @@ describe('loading', () => {
     expect(worker().sent).toEqual([{ type: 'load', mode: 'wasm' }])
   })
 
+  it('rejects, and can be tried again, when the browser refuses to start the worker', async () => {
+    vi.stubGlobal('Worker', class { constructor() { throw new Error('blocked') } })
+    const engine = createKokoroEngine('webgpu')
+    const ready = engine.ready()
+    await expect(ready).rejects.toThrow('The natural voice could not be loaded: blocked')
+    vi.stubGlobal('Worker', FakeWorker)
+    const again = engine.ready()
+    worker().emit({ type: 'ready', voiceIds: [] })
+    await again
+  })
+
   it('lists only the voices the model has', async () => {
     expect((await started()).voices().map((v) => v.id)).toEqual(['af_heart', 'bm_george'])
   })
