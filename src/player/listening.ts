@@ -16,6 +16,9 @@ export interface Settings {
   slow: boolean
 }
 
+export const DEFAULT_SETTINGS: Readonly<Settings> = { prefer: 'natural', naturalId: KOKORO_VOICES[0].id, deviceId: null, rate: 1, slow: false }
+export const RATE = { min: 0.5, max: 2, step: 0.1 }
+
 export interface ListeningState {
   /** The voice to read with right now, or null when there is none to use without asking. */
   voiceId: string | null
@@ -59,7 +62,7 @@ export class Listening {
 
   constructor(sources: Sources, settings: Partial<Settings> = {}) {
     this.#sources = sources
-    this.#settings = { prefer: 'natural', naturalId: KOKORO_VOICES[0].id, deviceId: null, rate: 1, slow: false, ...settings }
+    this.#settings = { ...DEFAULT_SETTINGS, ...settings }
     this.state.rate = this.#settings.rate
   }
 
@@ -160,9 +163,10 @@ export class Listening {
     return !!this.#deviceVoice(this.#sources.system.voices())
   }
 
-  /** The chosen one, or the best that keeps the text on this device. */
+  /** The chosen one, or the best that keeps the text on this device. An online one counts only while it is the last choice. */
   #deviceVoice(voices: Voice[]) {
-    return (voices.find((v) => v.id === this.#settings.deviceId) ?? voices.find((v) => !v.online))?.id
+    const { deviceId, prefer } = this.#settings
+    return (voices.find((v) => v.id === deviceId && (!v.online || prefer === 'device')) ?? voices.find((v) => !v.online))?.id
   }
 
   #update(change: Partial<ListeningState>) {

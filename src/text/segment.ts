@@ -1,5 +1,5 @@
 import { isBulletGlyph, paragraphBreaks } from './paragraphs'
-import type { DocText, Line, Position, Ref, Sentence, Word } from './types'
+import type { DocText, Line, Position, Ref, Sentence, Word, WordRef } from './types'
 
 interface Token {
   text: string
@@ -152,7 +152,7 @@ function indexOf(doc: DocText): Map<string, Entry[]> {
 }
 
 /** The word at a character offset of a text item; on whitespace or punctuation, the nearest word of the same item. */
-export function wordAt(doc: DocText, ref: { page: number; item: number; offset: number }): Position | null {
+export function wordAt(doc: DocText, ref: WordRef): Position | null {
   const list = indexOf(doc).get(`${ref.page}:${ref.item}`)
   if (!list) return null
   let best = list[0]

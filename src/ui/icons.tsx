@@ -21,4 +21,5 @@ export const TenIcon = ({ forward = false }: { forward?: boolean }) => (
     <text x="12" y="15.9" textAnchor="middle" fontSize="9.5" fontWeight="700">10</text>
   </Icon>
 )
-export const ChevronIcon = () => <Icon size={18}><path d="m6 14.5 6-6 6 6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></Icon>
+/** Two sliders. */
+export const SettingsIcon = () => <Icon size={20}><path d="M4 8h8m6 0h2M4 16h2m6 0h8" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /><g fill="none" stroke="currentColor" strokeWidth="2"><circle cx="15" cy="8" r="2.6" /><circle cx="9" cy="16" r="2.6" /></g></Icon>

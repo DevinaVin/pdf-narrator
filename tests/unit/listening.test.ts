@@ -105,6 +105,48 @@ describe('at the start', () => {
   })
 })
 
+describe('an online voice', () => {
+  const aria = device('aria', true)
+
+  it('is not used on a later visit after going back to a natural one', async () => {
+    const t = setup({ voices: [aria], cached: true, factor: 0.9 })
+    await settle()
+    await t.done()
+    expect(t.now()).toMatchObject({ natural: 'ready', slow: true })
+    t.listening.choose('aria')
+    expect(t.now().voiceId).toBe('aria')
+    t.listening.choose('bm_george')
+    const { settings } = t.listening
+    expect(settings).toMatchObject({ prefer: 'natural', deviceId: 'aria', slow: true })
+
+    const next = setup({ voices: [aria], cached: true, factor: 0.9, settings })
+    await settle()
+    expect(next.now().voiceId).toBeNull()
+    await next.done()
+    expect(next.now()).toMatchObject({ natural: 'ready', voiceId: 'bm_george' })
+
+    const gone = setup({ voices: [aria], cached: false, settings })
+    await settle()
+    expect(gone.now()).toMatchObject({ natural: 'available', voiceId: null })
+    expect(gone.natural.ready).not.toHaveBeenCalled()
+  })
+
+  it('is used again on a later visit when it was the last choice', async () => {
+    const t = setup({ voices: [aria, device('sam')], settings: { prefer: 'device', deviceId: 'aria' } })
+    await settle()
+    expect(t.now().voiceId).toBe('aria')
+    t.listening.download() // which chooses the natural ones
+    expect(t.now().voiceId).toBe('sam')
+  })
+})
+
+it('keeps a saved device voice that is not there today', async () => {
+  const t = setup({ settings: { prefer: 'device', deviceId: 'gone' } })
+  await settle()
+  expect(t.now()).toMatchObject({ voiceId: 'sam', problem: null })
+  expect(t.listening.settings).toMatchObject({ prefer: 'device', deviceId: 'gone' })
+})
+
 describe('getting natural voices', () => {
   it('shows progress and then uses them', async () => {
     const t = setup()

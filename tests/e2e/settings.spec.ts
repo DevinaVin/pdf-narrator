@@ -1,0 +1,237 @@
+import { expect, test, type Page } from '@playwright/test'
+import { asFile, fixture, longPdf } from './pdfs'
+import { button, clickWord, FIRST, markedWord, openNotes, play, reading, sounding, speed, spoken, spokenWith, watchAudio } from './reader'
+
+const LINE = 'When conditions are good, it can split in'
+const REST = 'good, it can split in under an hour.'
+const offer = (page: Page) => page.getByText(/^Resume from page/)
+const skipHeaders = (page: Page) => page.getByRole('checkbox', { name: 'Skip headers and page numbers' })
+const places = (page: Page) => page.evaluate(() => Object.entries(localStorage).filter(([k]) => k.startsWith('pdfnarrator:resume:')))
+
+test.beforeEach(({ page }) => watchAudio(page))
+
+/** Reads from "good," on page 2, stops there, and opens the same file on a new visit. */
+async function comeBack(page: Page) {
+  await openNotes(page)
+  await clickWord(page, 1, 1, LINE, 'good,')
+  await expect.poll(() => places(page)).toHaveLength(1)
+  await openNotes(page)
+  await expect(offer(page)).toHaveText('Resume from page 2?')
+}
+
+test('a reload keeps the voice, the speed and the header setting', async ({ page }) => {
+  await openNotes(page)
+  await speed(page, '1.5')
+  await button(page, /^Voice/).click()
+  await page.getByRole('radio', { name: /^George/ }).click()
+  await skipHeaders(page).uncheck()
+  await openNotes(page)
+  await expect(page.getByRole('slider', { name: 'Speed' })).toHaveValue('1.5')
+  await expect(button(page, /^Voice: George/)).toBeVisible()
+  await button(page, /^Voice/).click()
+  await expect(skipHeaders(page)).not.toBeChecked()
+  await play(page)
+  await expect.poll(() => spoken(page)).toHaveLength(1)
+  expect((await spoken(page))[0]).toContain('Biology Notes')
+  expect(await spokenWith(page)).toEqual(['bm_george'])
+})
+
+test('resumes at the exact word after a reload, only when asked', async ({ page }) => {
+  await comeBack(page)
+  const [[key, value]] = await places(page)
+  expect(key).toMatch(/^pdfnarrator:resume:[0-9a-f]{64}$/)
+  expect(Object.keys(JSON.parse(value)).sort()).toEqual(['at', 'item', 'offset', 'page'])
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  expect(await spoken(page)).toEqual([])
+  expect(await reading(page)).toBeUndefined()
+
+  await button(page, 'Resume').focus()
+  await page.keyboard.press('Enter')
+  await expect.poll(() => spoken(page)).toEqual([REST])
+  expect(await markedWord(page)).toBe('good,')
+  await expect(offer(page)).toHaveCount(0)
+  await expect(button(page, 'Pause')).toBeFocused()
+  await expect(page.getByTestId('page-1')).toBeInViewport()
+})
+
+test('start over reads from the beginning and forgets the place', async ({ page }) => {
+  await comeBack(page)
+  await button(page, 'Start over').click()
+  await expect.poll(() => spoken(page)).toEqual([FIRST[0]])
+  await expect(offer(page)).toHaveCount(0)
+  expect(await places(page)).toEqual([])
+})
+
+test('playing or clicking a word answers the offer, and only reading replaces the place', async ({ page }) => {
+  await comeBack(page)
+  const before = await places(page)
+  await button(page, 'Next sentence').click() // looks around, without reading
+  expect(await places(page)).toEqual(before)
+  await openNotes(page)
+  await expect(offer(page)).toBeVisible()
+  await play(page)
+  await expect(offer(page)).toHaveCount(0)
+  await expect.poll(() => spoken(page)).toEqual([FIRST[0]])
+
+  await comeBack(page)
+  await clickWord(page, 2, 1, 'surprisingly well organised.', 'well')
+  await expect(offer(page)).toHaveCount(0)
+  await expect.poll(() => spoken(page)).toEqual(['well organised.'])
+})
+
+test('forgets the place when reading reaches the end', async ({ page }) => {
+  await openNotes(page)
+  await speed(page, '2')
+  await clickWord(page, 2, 0, 'Summary: cells are small, busy and', 'busy')
+  await expect.poll(() => places(page)).toHaveLength(1)
+  await expect(page.getByText('End of the document')).toBeAttached()
+  expect(await places(page)).toEqual([])
+})
+
+test('the header setting changes while reading, without losing the word', async ({ page }) => {
+  await openNotes(page)
+  await clickWord(page, 1, 1, LINE, 'good,')
+  await expect.poll(() => spoken(page)).toEqual([REST])
+  await button(page, /^Voice/).click()
+  await expect(skipHeaders(page)).toBeChecked()
+  const y = await page.evaluate(() => scrollY)
+  await skipHeaders(page).uncheck()
+  expect(await markedWord(page)).toBe('good,')
+  await expect.poll(() => spoken(page)).toEqual([REST, REST])
+  expect(await sounding(page)).toBe(1)
+  expect(await page.evaluate(() => scrollY)).toBe(y)
+  await page.keyboard.press('Escape')
+
+  // The header can be clicked now.
+  const sheet = page.getByTestId('page-1')
+  const header = sheet.locator('[data-item]', { hasText: 'Biology Notes' })
+  await header.click({ position: { x: 4, y: 4 } })
+  expect(await markedWord(page)).toBe('Biology')
+  await expect.poll(async () => (await spoken(page)).at(-1)).toMatch(/^Biology Notes/)
+
+  // Gone again: goes on with the next word on the page.
+  await button(page, /^Voice/).click()
+  await skipHeaders(page).check()
+  await expect.poll(async () => (await spoken(page)).at(-1)).toBe('divides fast.')
+  expect(await markedWord(page)).toBe('divides')
+})
+
+test('the header setting keeps a paused reading paused', async ({ page }) => {
+  await openNotes(page)
+  await clickWord(page, 1, 1, LINE, 'good,')
+  await expect.poll(() => spoken(page)).toHaveLength(1)
+  await button(page, 'Pause').click()
+  await button(page, /^Voice/).click()
+  await skipHeaders(page).uncheck()
+  expect(await markedWord(page)).toBe('good,')
+  await expect(button(page, 'Play')).toBeVisible()
+  expect(await sounding(page)).toBe(0)
+
+  // Nor does it bring back a reader who is looking at something else.
+  await page.setViewportSize({ width: 1280, height: 500 })
+  await page.mouse.move(300, 250)
+  await page.mouse.wheel(0, 9999)
+  await expect(page.getByTestId('page-2')).toBeInViewport({ ratio: 0.3 })
+  const y = await page.evaluate(() => {
+    const now = performance.now.bind(performance)
+    performance.now = () => now() + 6000 // following starts again by itself after 5 s
+    return scrollY
+  })
+  await skipHeaders(page).check()
+  expect(await reading(page)).toBe('When conditions are good, it can split in under an hour.')
+  // A smooth scroll would be on its way after a few frames.
+  expect(await page.evaluate(async () => {
+    for (let i = 0; i < 10; i++) await new Promise(requestAnimationFrame)
+    return scrollY
+  })).toBe(y)
+
+  await page.keyboard.press('Escape')
+  await play(page)
+  await expect.poll(() => spoken(page)).toEqual([REST, REST])
+})
+
+test('after the end, play still starts at the beginning when the header setting was changed', async ({ page }) => {
+  await openNotes(page)
+  await speed(page, '2')
+  await clickWord(page, 2, 1, 'surprisingly well organised.', 'organised.')
+  await expect(page.getByText('End of the document')).toBeAttached()
+  await button(page, /^Voice/).click()
+  await skipHeaders(page).uncheck()
+  await page.keyboard.press('Escape')
+  await play(page)
+  await expect.poll(async () => (await spoken(page))[1]).toContain('Biology Notes')
+})
+
+test('everything works with storage blocked', async ({ page }) => {
+  const problems: string[] = []
+  page.on('pageerror', (e) => problems.push(e.message))
+  page.on('console', (m) => m.type() === 'error' && problems.push(m.text()))
+  await page.addInitScript(() => Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('blocked', 'SecurityError') } }))
+  await openNotes(page)
+  await speed(page, '1.5')
+  await clickWord(page, 1, 1, LINE, 'good,')
+  await expect.poll(() => spoken(page)).toEqual([REST])
+  await button(page, /^Voice/).click()
+  await skipHeaders(page).uncheck()
+  await expect.poll(() => spoken(page)).toEqual([REST, REST])
+  await openNotes(page)
+  await expect(page.getByRole('slider', { name: 'Speed' })).toHaveValue('1')
+  await expect(offer(page)).toHaveCount(0)
+  expect(problems).toEqual([])
+})
+
+test('slow hashing holds nothing up, and never speaks for another file', async ({ page }) => {
+  await comeBack(page)
+  await page.addInitScript(() => {
+    const w = window as unknown as { __hashes: (() => void)[] }
+    w.__hashes = []
+    const digest = crypto.subtle.digest.bind(crypto.subtle)
+    crypto.subtle.digest = async (...args) => {
+      await new Promise<void>((r) => w.__hashes.push(r))
+      return digest(...args)
+    }
+  })
+  const hashes = () => page.evaluate(() => (window as unknown as { __hashes: unknown[] }).__hashes.length)
+  const finish = (i: number) => page.evaluate((i) => (window as unknown as { __hashes: (() => void)[] }).__hashes[i](), i)
+  await openNotes(page) // shows the pages while the first hash is still missing
+  await expect.poll(hashes).toBe(1)
+  await page.locator('input[type=file]').setInputFiles(asFile('long.pdf', await longPdf(2)))
+  await expect(page.getByTestId('page-2')).toHaveCount(0)
+  await expect.poll(hashes).toBe(2)
+  await finish(0)
+  await page.waitForTimeout(200)
+  await expect(offer(page)).toHaveCount(0)
+
+  // A place read before the hash is known is saved once it is.
+  await play(page)
+  await expect.poll(() => spoken(page)).toHaveLength(2)
+  expect(await places(page)).toHaveLength(1)
+  await finish(1)
+  await expect.poll(() => places(page)).toHaveLength(2)
+
+  await page.locator('input[type=file]').setInputFiles(fixture('notes.pdf'))
+  await expect.poll(hashes).toBe(3)
+  await finish(2)
+  await expect(offer(page)).toHaveText('Resume from page 2?')
+})
+
+for (const width of [375, 1440]) {
+  test(`the offer fits at ${width} px and covers nothing`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 700 })
+    await comeBack(page)
+    const bar = (await page.getByRole('region', { name: 'Player' }).boundingBox())!
+    expect(bar.y + bar.height).toBe(700)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    for (const name of ['Resume', 'Start over', 'Play']) {
+      const box = (await button(page, name).boundingBox())!
+      expect(box.height).toBeGreaterThanOrEqual(44)
+      expect(box.y).toBeGreaterThanOrEqual(bar.y)
+      expect(box.x + box.width).toBeLessThanOrEqual(width)
+    }
+    await page.evaluate(() => window.scrollTo(0, 99999))
+    const last = (await page.getByTestId('page-2').boundingBox())!
+    expect(last.y + last.height).toBeLessThan(bar.y)
+    await button(page, /^Voice/).click()
+    await expect(skipHeaders(page)).toBeInViewport()
+  })
+}

@@ -13,6 +13,8 @@ export interface RawItem { str: string; x: number; y: number; h: number; w: numb
  */
 export interface RawPage { index: number; width?: number; height: number; bottom?: number; items: RawItem[]; textContent?: TextContent } // index 0-based
 export interface Ref { page: number; item: number; start: number; end: number } // offsets in RawItem.str
+/** A place in the file: a character of a text item. */
+export interface WordRef { page: number; item: number; offset: number }
 export interface Word { spoken: string; refs: Ref[] }       // >1 ref when dehyphenated across lines or split across items
 export interface Sentence { words: Word[]; paragraphEnd: boolean }
 export interface DocText { sentences: Sentence[]; pageCount: number; skippedLines: number }

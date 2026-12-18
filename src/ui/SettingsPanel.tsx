@@ -30,13 +30,15 @@ interface Props {
   voices: ListeningState
   /** Whether the document is being read, which ends a preview. */
   reading: boolean
+  skipHeaders: boolean
+  onSkipHeaders: (skip: boolean) => void
   /** Called before a preview makes a sound. */
   onPreview: () => void
   /** `refocus` is true when the reader closed it, rather than clicking somewhere else. */
   onClose: (refocus: boolean) => void
 }
 
-export function VoicePicker({ listening, voices, reading, onPreview, onClose }: Props) {
+export function SettingsPanel({ listening, voices, reading, skipHeaders, onSkipHeaders, onPreview, onClose }: Props) {
   const panel = useRef<HTMLDivElement>(null)
   const preview = usePreview(listening, voices.rate)
   const { naturalVoices, deviceVoices, natural } = voices
@@ -46,7 +48,7 @@ export function VoicePicker({ listening, voices, reading, onPreview, onClose }: 
   })
 
   useEffect(() => {
-    const first = panel.current!.querySelector<HTMLElement>('input:checked') ?? panel.current!.querySelector<HTMLElement>('button')
+    const first = panel.current!.querySelector<HTMLElement>('input[type=radio]:checked') ?? panel.current!.querySelector<HTMLElement>('button')
     first?.focus()
     const outside = (e: PointerEvent) => {
       if (!(e.target as Element).closest('.player')) close.current(false)
@@ -71,7 +73,7 @@ export function VoicePicker({ listening, voices, reading, onPreview, onClose }: 
         const playing = preview.voiceId === voice.id
         return (
           <li key={voice.id} className="voice">
-            <label className="voice-choice">
+            <label className="choice">
               <input type="radio" name="voice" checked={voices.voiceId === voice.id} onChange={() => listening.choose(voice.id)} />
               <span>{voice.label}</span>
             </label>
@@ -93,15 +95,19 @@ export function VoicePicker({ listening, voices, reading, onPreview, onClose }: 
 
   return (
     <div
-      ref={panel} tabIndex={-1} className="picker" role="dialog" aria-label="Choose a voice"
+      ref={panel} tabIndex={-1} className="picker" role="dialog" aria-label="Settings"
       onKeyDown={(e) => {
         if (e.key === 'Escape') onClose(true)
       }}
     >
       <div className="picker-top">
-        <h2>Choose a voice</h2>
+        <h2>Settings</h2>
         <button type="button" className="quiet-button" onClick={() => onClose(true)}>Close</button>
       </div>
+      <label className="choice">
+        <input type="checkbox" checked={skipHeaders} onChange={(e) => onSkipHeaders(e.target.checked)} />
+        <span>Skip headers and page numbers</span>
+      </label>
       {preview.problem && <p role="alert" className="picker-note picker-problem">{preview.problem}</p>}
 
       {natural !== 'unsupported' && natural !== 'checking' && (
@@ -122,8 +128,8 @@ export function VoicePicker({ listening, voices, reading, onPreview, onClose }: 
   )
 }
 
-function NaturalOffer({ listening, voices: { natural, problem } }: { listening: Listening; voices: ListeningState }) {
-  if (natural === 'downloading') return <p className="picker-note">Downloading. You can keep listening meanwhile.</p>
+function NaturalOffer({ listening, voices: { natural, problem, voiceId } }: { listening: Listening; voices: ListeningState }) {
+  if (natural === 'downloading') return <p className="picker-note">Downloading.{voiceId !== null && ' You can keep listening meanwhile.'}</p>
   if (natural === 'starting') return <p className="picker-note">Getting them ready.</p>
   if (natural === 'slow') {
     return (

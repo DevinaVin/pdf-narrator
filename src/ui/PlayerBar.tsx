@@ -1,9 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import type { Listening, ListeningState } from '../player/listening'
+import { RATE, type Listening, type ListeningState } from '../player/listening'
 import type { Player, PlayerState } from '../player/Player'
 import { MODEL_MB } from '../tts/kokoroModel'
-import { ChevronIcon, NextIcon, PauseIcon, PlayIcon, PreviousIcon, TenIcon } from './icons'
-import { GetVoicesButton, RetryNaturalButton, SLOW, VoicePicker } from './VoicePicker'
+import { NextIcon, PauseIcon, PlayIcon, PreviousIcon, SettingsIcon, TenIcon } from './icons'
+import { GetVoicesButton, RetryNaturalButton, SLOW, SettingsPanel } from './SettingsPanel'
 
 interface Props {
   /** Null while there is no voice to read with. */
@@ -18,12 +18,19 @@ interface Props {
   /** Plays, or asks for a voice first. Also brings the page back to what is read. */
   onPlay: () => void
   onPause: () => void
+  /** To go on where an earlier visit stopped. `page` counts from 0. */
+  offer: { page: number; onResume: () => void; onStartOver: () => void } | null
+  skipHeaders: boolean
+  onSkipHeaders: (skip: boolean) => void
 }
 
 const STATE_TEXT: Record<PlayerState, string> = { playing: 'Reading', loading: 'Reading', paused: 'Paused', ended: 'End of the document' }
 
-export function PlayerBar({ player, state, problem, listening, voices, picking, onPicking, onPlay, onPause }: Props) {
+export function PlayerBar({
+  player, state, problem, listening, voices, picking, onPicking, onPlay, onPause, offer, skipHeaders, onSkipHeaders,
+}: Props) {
   const bar = useRef<HTMLElement>(null)
+  const playButton = useRef<HTMLButtonElement>(null)
   const voiceButton = useRef<HTMLButtonElement>(null)
   const active = state === 'playing' || state === 'loading'
   const toggle = () => (active ? onPause() : onPlay())
@@ -52,13 +59,22 @@ export function PlayerBar({ player, state, problem, listening, voices, picking, 
           <button type="button" className="quiet-button" onClick={onPlay}>Try again</button>
         </BarMessage>
       )}
+      {offer && (
+        <div className="bar-message">
+          <p role="status">Resume from page {offer.page + 1}?</p>
+          <div className="offer-answers" onClick={() => playButton.current!.focus()}> {/* the answers go away when pressed */}
+            <button type="button" className="solid-button" onClick={offer.onResume}>Resume</button>
+            <button type="button" className="quiet-button" onClick={offer.onStartOver}>Start over</button>
+          </div>
+        </div>
+      )}
       <VoiceMessage listening={listening} voices={voices} onChoose={() => onPicking(true)} />
 
       <div className="player-row">
         <label className="speed">
           <span className="speed-name">Speed</span>
           <input
-            type="range" min={0.5} max={2} step={0.1} value={voices.rate}
+            type="range" min={RATE.min} max={RATE.max} step={RATE.step} value={voices.rate}
             aria-valuetext={speed}
             onChange={(e) => listening.setRate(Number(e.target.value))}
           />
@@ -68,7 +84,7 @@ export function PlayerBar({ player, state, problem, listening, voices, picking, 
         <div className="transport">
           <BarButton name="Previous sentence" onClick={() => player?.prevSentence()}><PreviousIcon /></BarButton>
           <BarButton name="Back 10 seconds" onClick={() => player?.skip(-10)}><TenIcon /></BarButton>
-          <button type="button" className="play-button" aria-label={active ? 'Pause' : 'Play'} aria-busy={state === 'loading'} onClick={toggle}>
+          <button ref={playButton} type="button" className="play-button" aria-label={active ? 'Pause' : 'Play'} aria-busy={state === 'loading'} onClick={toggle}>
             {active ? <PauseIcon size={28} /> : <PlayIcon size={28} />}
           </button>
           <BarButton name="Forward 10 seconds" onClick={() => player?.skip(10)}><TenIcon forward /></BarButton>
@@ -77,14 +93,16 @@ export function PlayerBar({ player, state, problem, listening, voices, picking, 
 
         <button ref={voiceButton} type="button" className="voice-button" aria-expanded={picking} onClick={() => onPicking(!picking)}>
           <span className="voice-button-name"><span className="voice-button-label">Voice: </span>{voice?.label ?? (voices.searching ? 'loading' : 'none')}</span>
-          <ChevronIcon />
+          <span className="visually-hidden">, settings</span>
+          <SettingsIcon />
         </button>
       </div>
       <p role="status" className="visually-hidden">{player && STATE_TEXT[state]}</p>
 
       {picking && (
-        <VoicePicker
+        <SettingsPanel
           listening={listening} voices={voices} reading={active}
+          skipHeaders={skipHeaders} onSkipHeaders={onSkipHeaders}
           onPreview={onPause}
           onClose={(refocus) => {
             onPicking(false)
@@ -109,7 +127,7 @@ function BarMessage({ text, alert, children }: { text: string; alert?: boolean; 
   )
 }
 
-/** What the reader should know about voices, whether the picker is open or not. */
+/** What the reader should know about voices, whether the settings are open or not. */
 function VoiceMessage({ listening, voices, onChoose }: { listening: Listening; voices: ListeningState; onChoose: () => void }) {
   const { natural, slow, progress, problem, voiceId, searching, deviceVoices } = voices
   const [dismissed, setDismissed] = useState<string | null>(null)

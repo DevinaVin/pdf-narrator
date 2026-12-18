@@ -1,11 +1,14 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { isFake } from '../fakeMode'
-import type { DocText, Position } from '../text'
+import type { Bookmark } from '../storage/bookmark'
+import { isStart, movePlace, refOf, type DocText, type Position } from '../text'
 import type { Listening, ListeningState } from './listening'
 import { Player, type PlayerState } from './Player'
 import { voiceProblem } from './problems'
 
-interface Doc { text: DocText; name: string }
+interface OpenFile { name: string; bookmark: Bookmark }
+/** An open file and what is read of it. When only the text changes, reading keeps its place. */
+interface Doc { file: OpenFile; text: DocText }
 
 /** Connects a Player to React: one for each open document, following the chosen voice and speed. */
 export function useReader(doc: Doc | null, listening: Listening, voices: ListeningState) {
@@ -15,11 +18,14 @@ export function useReader(doc: Doc | null, listening: Listening, voices: Listeni
   const [player, setPlayer] = useState<Player | null>(null)
   const [state, setState] = useState<PlayerState>('paused')
   const [at, setAt] = useState<{ doc: Doc; position: Position } | null>(null)
-  const position = at && at.doc === doc ? at.position : null // never a place in the document before
+  const position = useMemo(() => {
+    if (!doc || at?.doc.file !== doc.file) return null // never a place in the document before
+    return at.doc.text === doc.text ? at.position : movePlace(at.doc.text, at.position, doc.text)
+  }, [at, doc])
   const [problem, setProblem] = useState<string | null>(null)
   const latest = useRef({ doc, voiceId, rate, player, position, searching })
-  /** Where to start as soon as there is a voice: set when play is pressed while voices are still being found or loaded. */
-  const waiting = useRef<{ doc: Doc; from: Position | null } | null>(null)
+  /** What to read as soon as there is a player: set when play is pressed while voices are still being found or loaded. */
+  const waiting = useRef<OpenFile | null>(null)
   useLayoutEffect(() => {
     latest.current = { doc, voiceId, rate, player, position, searching }
   })
@@ -29,11 +35,25 @@ export function useReader(doc: Doc | null, listening: Listening, voices: Listeni
     if (!doc || !readable) return
     const { voiceId, rate, position } = latest.current
     const next = new Player(doc.text, listening.engineOf(voiceId!), {
-      voiceId: voiceId!, rate, title: doc.name, start: position ?? undefined,
+      voiceId: voiceId!, rate, title: doc.file.name, start: position ?? undefined,
     })
     const on = <T,>(type: string, fn: (detail: T) => void) => next.addEventListener(type, (e) => fn((e as CustomEvent<T>).detail))
-    on<Position>('position', (position) => setAt({ doc, position }))
+    const { bookmark } = doc.file
+    let place: Position | null = null
+    let now: PlayerState = 'paused'
+    const isActive = () => now === 'playing' || now === 'loading'
+    const remember = () => {
+      if (place && now === 'playing') bookmark.save(isStart(doc.text, place) ? null : refOf(doc.text, place))
+    }
+    on<Position>('position', (position) => {
+      setAt({ doc, position })
+      place = position
+      remember()
+    })
     on<PlayerState>('state', (s) => {
+      if (s === 'ended' && isActive()) bookmark.save(null)
+      now = s
+      remember()
       setState(s)
       if (s !== 'paused') setProblem(null)
     })
@@ -43,15 +63,20 @@ export function useReader(doc: Doc | null, listening: Listening, voices: Listeni
     })
     if (isFake) on('clipstart', (clip) => ((window as { __spoken?: unknown[] }).__spoken ??= []).push(clip))
     setPlayer(next)
-    const asked = waiting.current?.doc === doc ? waiting.current : null
+    const asked = waiting.current === doc.file
     waiting.current = null
     if (asked) setState('paused') // what the player really is, until it says otherwise
-    if (asked?.from) next.playFrom(asked.from)
+    if (asked && position) next.playFrom(position)
     else if (asked) next.resume()
     const leave = () => next.pause() // some browsers go on speaking after the page is gone
     window.addEventListener('pagehide', leave)
     return () => {
       window.removeEventListener('pagehide', leave)
+      const { current } = latest
+      if (current.doc !== doc && current.doc?.file === doc.file) { // the same file with another text
+        if (isActive() && current.position) waiting.current = doc.file
+        if (now === 'ended') setAt((current.position = null)) // playing then starts at the beginning, as before
+      }
       next.destroy()
       setPlayer(null)
       setState('paused')
@@ -72,7 +97,7 @@ export function useReader(doc: Doc | null, listening: Listening, voices: Listeni
 
   /** Reads from a word, or goes on where it was. Returns false when there is no voice to read with. */
   const play = useCallback((from: Position | null) => {
-    const { doc, player, position, searching } = latest.current
+    const { doc, player, searching } = latest.current
     if (player) {
       if (from) player.playFrom(from)
       else player.resume()
@@ -80,7 +105,7 @@ export function useReader(doc: Doc | null, listening: Listening, voices: Listeni
     }
     if (from && doc) setAt({ doc, position: from })
     if (searching && doc) {
-      waiting.current = { doc, from: from ?? position }
+      waiting.current = doc.file
       setState('loading')
     }
     return searching

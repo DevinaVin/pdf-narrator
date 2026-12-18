@@ -8,12 +8,18 @@ export * from './types'
 export { extractPages, PdfError, classifyError, type PdfErrorCode } from './extract'
 export { cleanupPages } from './cleanup'
 export { buildDocText, wordAt } from './segment'
+export { isStart, movePlace, placeOf, refOf } from './place'
+
+/** What is read of pages that were already extracted. */
+export function textOf(pages: RawPage[], opts: { skipHeaders: boolean }): DocText {
+  const { lines, skippedLines } = cleanupPages(pages, opts)
+  return buildDocText(lines, pages.length, skippedLines)
+}
 
 export async function loadDocText(
   data: ArrayBuffer,
   opts: { password?: string; skipHeaders?: boolean; signal?: AbortSignal } = {},
 ): Promise<{ doc: PDFDocumentProxy; pages: RawPage[]; text: DocText }> {
   const { doc, pages } = await extractPages(data, opts)
-  const { lines, skippedLines } = cleanupPages(pages, { skipHeaders: opts.skipHeaders ?? true })
-  return { doc, pages, text: buildDocText(lines, pages.length, skippedLines) }
+  return { doc, pages, text: textOf(pages, { skipHeaders: opts.skipHeaders ?? true }) }
 }

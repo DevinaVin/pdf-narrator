@@ -21,7 +21,7 @@ interface Props {
   ref?: Ref<PdfViewHandle>
   doc: DocText
   pdf: PDFDocumentProxy
-  /** From the same `loadDocText` call as `doc`, so that text offsets match. */
+  /** The pages `doc` was made from, so that text offsets match. */
   pages: RawPage[]
   current: Position | null
   onWordClick: (p: Position) => void
@@ -101,7 +101,12 @@ export function PdfView({ ref, doc, pdf, pages, current, onWordClick }: Props) {
     const where = readingExtent(root.current!, state.current)
     if (where) follower.current!.scrollBy(scrollDelta(where.sentence, where.word, readableView()), true)
   }, [])
-  useEffect(keepInView, [keepInView, doc, pages, current])
+  const followed = useRef(doc)
+  useEffect(() => {
+    // Another text of the same pages moves nothing. If it is being read, a new position follows.
+    if (followed.current === doc) keepInView()
+    followed.current = doc
+  }, [keepInView, doc, current])
   useImperativeHandle(ref, () => ({
     follow() {
       follower.current!.resume()
