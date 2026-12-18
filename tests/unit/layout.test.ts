@@ -131,3 +131,48 @@ describe('hyphens', () => {
   })
 })
 
+
+describe('round 2', () => {
+  const stack = (rows: [string, number][], y0 = 700) => {
+    let y = y0
+    return rows.map(([str, gapBefore], i) => at(str, (y -= i ? gapBefore : 0)))
+  }
+  it('1a. note-style paragraphs with 30 pt gaps and 14 pt wrapped lines stay separate', () => {
+    const p = page(0, stack([['Cell membranes', 0], ['Cells are the smallest', 30], ['unit of life on earth', 14], ['Ribosomes build proteins', 30]]))
+    expect(sentenceTexts(build([p]))).toEqual(['Cell membranes', 'Cells are the smallest unit of life on earth', 'Ribosomes build proteins'])
+  })
+  const topics = () =>
+    page(2, Array.from({ length: 5 }, (_, n) => [`Topic ${n}`, `Cells of kind ${n} are`, 'quite small']).flat().map((t, i) => at(t, 700 - (i % 3 === 0 ? 0 : 0) - i * 14 - Math.floor(i / 3) * 14)))
+  it('1b. five topics after single-spaced prose pages are separate', () => {
+    const d = build([page(0, proseLines('a', 30, 14)), page(1, proseLines('b', 30, 14)), topics()])
+    const topicSentences = sentenceTexts(d).filter((t) => t.includes('Topic'))
+    expect(topicSentences).toHaveLength(5)
+    topicSentences.forEach((t) => expect(t.match(/Topic/g)).toHaveLength(1))
+  })
+  it('1c. the topics page alone is also separate', () => {
+    expect(sentenceTexts(build([topics()]))).toHaveLength(5)
+  })
+  it('2. a drop cap on an offset baseline does not split the sentence', () => {
+    const lower = page(0, [at('T', 672, 72, { h: 46 }), at('he cell divides fast and', 700, 110), at('keeps going on', 682, 110), at('until it stops.', 664, 110)])
+    const higher = page(0, [at('T', 720, 72, { h: 46 }), at('he cell divides fast and', 700, 110), at('keeps going on', 682, 110), at('until it stops.', 664, 110)])
+    for (const p of [lower, higher]) {
+      const d = build([p])
+      expect(d.sentences).toHaveLength(1)
+      expect(d.sentences[0].words.slice(0, 2).map((w) => w.spoken)).toEqual(['T', 'he'])
+    }
+  })
+  it('3. a word drawn as narrow one-letter items is not mistaken for fake bold', () => {
+    const letters = [['h', 6], ['e', 6], ['l', 2.2], ['l', 2.2], ['o', 6]] as const
+    let x = 72
+    const items = letters.map(([str, w], i) => {
+      const it = { str, x, y: 700, h: 12, w, hasEOL: i === letters.length - 1 }
+      x += w
+      return it
+    })
+    expect(sentenceTexts(build([{ index: 0, height: 792, items }]))).toEqual(['hello'])
+  })
+  it('4. a line-initial dash inside running prose is text, not a bullet', () => {
+    const d = build([page(0, ['Cells are tiny units', '\u2013 the smallest unit \u2013 of all life.'])])
+    expect(sentenceTexts(d)).toEqual(['Cells are tiny units \u2013 the smallest unit \u2013 of all life.'])
+  })
+})

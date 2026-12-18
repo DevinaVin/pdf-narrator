@@ -8,6 +8,8 @@ const WORD_OVERLAP = 0.5
 const LINE_SHIFT = 0.5
 /** An item drawn again within this fraction of the height on both axes is fake bold. */
 const REPEAT_OFFSET = 0.2
+/** ...and under this fraction of the item's width, so narrow repeated letters ("ll") are real text. */
+const REPEAT_WIDTH = 0.5
 
 interface Scratch { page: number; parts: LinePart[]; x: number; y: number; h: number; heights: Map<number, number> }
 
@@ -40,7 +42,8 @@ function splitLines(page: RawPage): Scratch[] {
     const before = item > 0 ? page.items[item - 1] : null
     if (
       last && before && before.str === it.str &&
-      Math.abs(before.x - it.x) < REPEAT_OFFSET * it.h && Math.abs(before.y - it.y) < REPEAT_OFFSET * it.h
+      Math.abs(before.x - it.x) < Math.min(REPEAT_OFFSET * it.h, REPEAT_WIDTH * it.w) &&
+      Math.abs(before.y - it.y) < REPEAT_OFFSET * it.h
     ) {
       last.parts.push({ item, start: 0, end: it.str.length, text: it.str, joinsPrev: false, repeat: true })
       if (it.hasEOL) cur = null

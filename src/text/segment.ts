@@ -1,4 +1,4 @@
-import { isBulletToken, paragraphBreaks } from './paragraphs'
+import { isBulletGlyph, paragraphBreaks } from './paragraphs'
 import type { DocText, Line, Position, Ref, Sentence, Word } from './types'
 
 interface Token {
@@ -7,6 +7,7 @@ interface Token {
   firstInLine: boolean
   lastInLine: boolean
   breakBefore: boolean
+  bullet: boolean
 }
 
 function tokenize(lines: Line[]): Token[] {
@@ -34,9 +35,10 @@ function tokenize(lines: Line[]): Token[] {
         } else if (m.index === 0 && part.joinsPrev && tokens.length > start) {
           tok = last
           tok.text += m[0]
+          tok.bullet = isBulletGlyph(tok.text)
           tok.refs.push(ref)
         } else {
-          tok = { text: m[0], refs: [ref], firstInLine: tokens.length === start, lastInLine: false, breakBefore: false }
+          tok = { text: m[0], refs: [ref], firstInLine: tokens.length === start, lastInLine: false, breakBefore: false, bullet: isBulletGlyph(m[0]) }
           tokens.push(tok)
         }
         mine.push(tok)
@@ -45,9 +47,12 @@ function tokenize(lines: Line[]): Token[] {
     }
     if (tokens.length > start) tokens[tokens.length - 1].lastInLine = true
   })
-  const breaks = paragraphBreaks(lines, lineStarts.map((i) => tokens[i]?.text ?? ''))
+  const texts = (offset: number) => lineStarts.map((i) => (tokens[i + offset] && (offset === 0 || !tokens[i + offset].firstInLine) ? tokens[i + offset].text : ''))
+  const { breaks, bullets } = paragraphBreaks(lines, texts(0), texts(1))
   lineStarts.forEach((i, li) => {
-    if (tokens[i]?.firstInLine) tokens[i].breakBefore = breaks[li]
+    if (!tokens[i]?.firstInLine) return
+    tokens[i].breakBefore = breaks[li]
+    tokens[i].bullet = bullets[li]
   })
   return tokens
 }
@@ -61,7 +66,6 @@ function buildWords(tokens: Token[]): Built[] {
   const out: Built[] = []
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i]
-    const bullet = isBulletToken(t.text, t.firstInLine)
     let text = t.text
     let refs = t.refs
     let last = t.lastInLine
@@ -71,7 +75,7 @@ function buildWords(tokens: Token[]): Built[] {
       last = next.lastInLine
       i++
     }
-    out.push({ word: { spoken: bullet ? '' : spokenOf(text), refs }, breakBefore: t.breakBefore })
+    out.push({ word: { spoken: t.bullet ? '' : spokenOf(text), refs }, breakBefore: t.breakBefore })
   }
   return out
 }
