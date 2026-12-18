@@ -21,7 +21,8 @@ describe('notes.pdf through pdf.js', () => {
     expect(spoken.join(' ')).toContain('The first scientists')
     expect(spoken).toContain('Mitochondria release energy')
     expect(spoken.join(' ')).toContain('Ribosomes build proteins')
-    expect(spoken.some((s) => s.endsWith('The cell divides fast.'))).toBe(true)
+    expect(spoken.filter((s) => s === 'The cell divides fast.')).toHaveLength(1)
+    expect(spoken).toContain('The membrane controls what enters and leaves')
     expect(spoken.join(' ')).not.toContain('\u2022')
   })
 

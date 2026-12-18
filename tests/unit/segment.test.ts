@@ -134,6 +134,55 @@ describe('buildDocText', () => {
   })
 })
 
+describe('bullet items', () => {
+  const at = (str: string, y: number, x: number) => ({ str, y, x })
+  it('a wrapped, indented bullet stays whole and the next flush-left line starts a paragraph', () => {
+    const d = build([page(0, [
+      at('\u2022 First item that wraps', 700, 72), at('onto an indented line', 682, 90), at('and again here.', 664, 90),
+      at('Plain text follows', 646, 72),
+    ])])
+    expect(sentenceTexts(d)).toEqual(['First item that wraps onto an indented line and again here.', 'Plain text follows'])
+  })
+  it('a flush-left line ends a bullet item even without punctuation', () => {
+    const d = build([page(0, [at('\u2022 Item one', 700, 72), at('Not part of it', 682, 72)])])
+    expect(sentenceTexts(d)).toEqual(['Item one', 'Not part of it'])
+  })
+  it('ordinary text with an equal indent is unaffected when no bullet came first', () => {
+    expect(sentenceTexts(build([page(0, [at('keeps going', 700, 72), at('on this line.', 682, 72)])]))).toEqual(['keeps going on this line.'])
+  })
+})
+
+describe('paragraph gaps', () => {
+  const lines = (n: number, pitch: number, extra: Record<number, number> = {}) => {
+    let y = 700
+    return Array.from({ length: n }, (_, i) => {
+      y -= (i ? pitch : 0) + (extra[i] ?? 0)
+      return { str: `line${i}${i === n - 1 ? '.' : ''}`, y }
+    })
+  }
+  it('single spacing is unchanged: pitch 1.5 stays together, a blank line splits', () => {
+    expect(build([page(0, lines(6, 18))]).sentences).toHaveLength(1)
+    expect(build([page(0, lines(6, 18, { 3: 18 }))]).sentences).toHaveLength(2)
+  })
+  it('double-spaced lines of one sentence stay one sentence', () => {
+    expect(build([page(0, lines(8, 29))]).sentences).toHaveLength(1)
+  })
+  it('a larger gap on a double-spaced page still splits', () => {
+    expect(build([page(0, lines(8, 29, { 4: 29 }))]).sentences).toHaveLength(2)
+  })
+  it('a short page borrows the document-wide typical gap', () => {
+    // page 1 has 2 gaps only; a lowercase start also means no page-break paragraph
+    const d = build([page(0, lines(8, 29)), page(1, lines(3, 29))])
+    expect(d.sentences.every((x) => !x.paragraphEnd || x === d.sentences.at(-1))).toBe(true)
+  })
+  it('a page of one-line paragraphs is not mistaken for spacing', () => {
+    const single = page(0, lines(8, 18))
+    const sparse = page(1, [0, 1, 2, 3, 4].map((i) => ({ str: `Heading ${i}`, y: 700 - i * 43 })))
+    const d = build([single, sparse])
+    expect(sentenceTexts(d).filter((t) => t.startsWith('Heading'))).toHaveLength(5)
+  })
+})
+
 describe('wordAt', () => {
   const d = one('alpha beta gamma delta.')
   it('maps offset to position', () => {

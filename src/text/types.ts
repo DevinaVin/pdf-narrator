@@ -24,6 +24,9 @@ export interface LinePart {
 }
 export interface Line {
   page: number
+  /** x of the line's first text item, and the line's text height. */
+  x: number
+  h: number
   parts: LinePart[]
   /** Baseline distance to the next kept line on the same page, in units of this line's height. 0 when there is none. */
   gapAfter: number

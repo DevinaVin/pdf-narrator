@@ -5,7 +5,7 @@ const BAND = 0.08
 const WORD_GAP = 0.15
 const LINE_SHIFT = 0.5
 
-interface Scratch { page: number; parts: LinePart[]; y: number; h: number }
+interface Scratch { page: number; parts: LinePart[]; x: number; y: number; h: number }
 
 /** Text of a line as words would read it: joined parts glue together, others get a space. */
 export function lineText(parts: LinePart[]): string {
@@ -31,7 +31,7 @@ function splitLines(page: RawPage): Scratch[] {
       joinsPrev = !/\s$/.test(prevText) && !/^\s/.test(it.str) && gap <= WORD_GAP * Math.max(it.h, cur.h)
       cur.h = Math.max(cur.h, it.h)
     } else {
-      cur = { page: page.index, parts: [], y: it.y, h: it.h }
+      cur = { page: page.index, parts: [], x: it.x, y: it.y, h: it.h }
       lines.push(cur)
     }
     cur.parts.push({ item, start: 0, end: it.str.length, text: it.str, joinsPrev })
@@ -84,7 +84,7 @@ export function cleanupPages(pages: RawPage[], opts: { skipHeaders: boolean }): 
         last.gapAfter = Math.abs(prev.y - scratch.y) / h
       }
     }
-    lines.push({ page: scratch.page, parts: scratch.parts, gapAfter: 0 })
+    lines.push({ page: scratch.page, parts: scratch.parts, x: scratch.x, h: scratch.h, gapAfter: 0 })
     prev = scratch
   }
   return { lines, skippedLines: skip.size }
