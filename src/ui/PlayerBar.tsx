@@ -166,7 +166,8 @@ function VoiceMessage({ listening, voices, onChoose }: { listening: Listening; v
 /** Keys for the whole page, except where a control or a modifier gives them another meaning. */
 function useShortcuts(actions: Record<string, () => void>) {
   const latest = useRef(actions)
-  useEffect(() => {
+  // With the render itself: a plain effect can come after the next key press, which would then act on the old state.
+  useLayoutEffect(() => {
     latest.current = actions
   })
   useEffect(() => {

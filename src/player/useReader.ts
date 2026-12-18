@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { isFake } from '../fakeMode'
 import type { DocText, Position } from '../text'
 import type { Listening, ListeningState } from './listening'
@@ -20,7 +20,7 @@ export function useReader(doc: Doc | null, listening: Listening, voices: Listeni
   const latest = useRef({ doc, voiceId, rate, player, position, searching })
   /** Where to start as soon as there is a voice: set when play is pressed while voices are still being found or loaded. */
   const waiting = useRef<{ doc: Doc; from: Position | null } | null>(null)
-  useEffect(() => {
+  useLayoutEffect(() => {
     latest.current = { doc, voiceId, rate, player, position, searching }
   })
 

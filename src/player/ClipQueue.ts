@@ -47,11 +47,12 @@ export class ClipQueue {
     this.#dropAll((clip) => clip !== playing)
   }
 
-  /** The clip for a position, before anything else. Whatever else is not finished is given up. */
+  /** The clip for a position. If it is not there yet it goes before anything else, and whatever else is not finished is given up. */
   now(p: Position): Clip {
     const clip = this.#clip(p)
+    if (clip.sound) return clip
     this.#dropAll((c) => c !== clip && !c.sound)
-    this.#waiting = clip.sound || clip === this.#running ? [] : [clip]
+    this.#waiting = clip === this.#running ? [] : [clip]
     this.#next()
     return clip
   }

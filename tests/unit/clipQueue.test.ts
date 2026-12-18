@@ -71,6 +71,17 @@ describe('ClipQueue', () => {
     expect(t.texts()).toEqual(['Zero here.'])
   })
 
+  it('leaves the others alone when the urgent clip is there', async () => {
+    const t = setup()
+    t.queue.now({ s: 0, w: -1 })
+    await t.give()
+    t.queue.ahead([1, 2], all)
+    t.queue.now({ s: 0, w: -1 })
+    expect(t.last().signal.aborted).toBe(false)
+    await t.give()
+    expect(t.texts()).toEqual(['Zero here.', 'One.', 'Two.'])
+  })
+
   it('begins nothing new on hold, and keeps what is being made', async () => {
     const t = setup()
     t.queue.now({ s: 0, w: -1 })

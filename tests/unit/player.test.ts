@@ -86,6 +86,7 @@ function stubEngine({ auto = true, secs = (text: string) => text.length * 0.1 } 
 
 /** Works on one request at a time, like the real worker: what it has begun it finishes, even when nobody wants it any more. */
 function serialEngine() {
+  const asked: string[] = []
   const begun: string[] = []
   const waiting: { text: string; finish(): void }[] = []
   let busy: (typeof waiting)[number] | undefined
@@ -97,6 +98,7 @@ function serialEngine() {
     kind: 'buffer', voices: () => [], ready: async () => {}, onProgress: () => {},
     synthesize: (text, _, signal) =>
       new Promise<Clip>((resolve, reject) => {
+        asked.push(text)
         const job = { text, finish: () => resolve({ samples: new Float32Array(500), sampleRate: 100 }) }
         signal.addEventListener('abort', () => {
           if (waiting.includes(job)) waiting.splice(waiting.indexOf(job), 1)
@@ -112,7 +114,7 @@ function serialEngine() {
     next()
     await settle()
   }
-  return Object.assign(engine, { begun, step })
+  return Object.assign(engine, { asked, begun, step })
 }
 
 function stubLive() {
@@ -539,6 +541,51 @@ describe('the order of work', () => {
     expect(engine.begun).toEqual([said(0), said(3)])
     await engine.step()
     expect(log.spoken).toEqual([said(3)])
+  })
+
+  it('asks for every sentence once, though each ends while a later one is being made', async () => {
+    const engine = serialEngine()
+    const { player, log, audio } = setup(engine)
+    player.resume()
+    await engine.step()
+    for (let i = 0; i < DOC.sentences.length; i++) {
+      await engine.step()
+      audio.finish()
+      await settle()
+    }
+    expect(log.states.at(-1)).toBe('ended')
+    expect(log.spoken).toEqual(DOC.sentences.map((_, s) => said(s)))
+    expect(engine.asked).toEqual(log.spoken)
+  })
+
+  it.each<[string, (p: Player) => void]>([
+    ['next', (p) => p.nextSentence()],
+    ['previous', (p) => p.prevSentence()],
+    ['a click on the current word', (p) => p.playFrom({ s: 1, w: 0 })],
+  ])('goes on with the clip being made when %s finds its own ready', async (_, act) => {
+    const engine = serialEngine()
+    const { player, audio } = setup(engine)
+    player.resume()
+    for (let i = 0; i < 3; i++) await engine.step()
+    audio.finish() // the second one plays, the third is there, the fourth is being made
+    act(player)
+    for (let i = 0; i < 4; i++) await engine.step()
+    expect(engine.asked.slice(0, 4)).toEqual([0, 1, 2, 3].map(said))
+    expect(new Set(engine.asked).size).toBe(engine.asked.length)
+  })
+
+  it('begins nothing new while paused, and goes on when something else starts the sound again', async () => {
+    const engine = serialEngine()
+    const { player, audio } = setup(engine)
+    player.resume()
+    await engine.step()
+    player.pause()
+    await engine.step()
+    await engine.step()
+    expect(engine.asked).toEqual([said(0), said(1)])
+    void audio.play() // a button on the headphones
+    await settle()
+    expect(engine.asked).toEqual([said(0), said(1), said(2)])
   })
 
   it('keeps a target that is already being made', async () => {
