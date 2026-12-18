@@ -175,4 +175,13 @@ describe('round 2', () => {
     const d = build([page(0, ['Cells are tiny units', '\u2013 the smallest unit \u2013 of all life.'])])
     expect(sentenceTexts(d)).toEqual(['Cells are tiny units \u2013 the smallest unit \u2013 of all life.'])
   })
+  it('4. lowercase dash items after an unpunctuated lead-in are a list', () => {
+    const d = build([page(0, ['Ingredients', '- flour', '- sugar'])])
+    expect(sentenceTexts(d)).toEqual(['Ingredients', 'flour', 'sugar'])
+    expect(d.sentences[1].words[0].spoken).toBe('')
+  })
+  it('4. a prose dash stays text when another dash line on the page is elsewhere', () => {
+    const d = build([page(0, [at('Cells are tiny units', 700), at('\u2013 the smallest unit \u2013 of all life.', 682), at('- indented note', 640, 200)])])
+    expect(sentenceTexts(d)[0]).toBe('Cells are tiny units \u2013 the smallest unit \u2013 of all life.')
+  })
 })

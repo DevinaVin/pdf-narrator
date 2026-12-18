@@ -56,6 +56,36 @@ function gapThresholds(lines: Line[], firstTokens: string[]): Map<number, number
   return out
 }
 
+/** Whether another line on the same page also starts with a dash at about the same x: then the dashes are a list. */
+function dashColumns(lines: Line[], firstTokens: string[]): (line: Line) => boolean {
+  const xs = new Map<number, number[]>()
+  lines.forEach((l, i) => {
+    if (!isDash(firstTokens[i])) return
+    const list = xs.get(l.page)
+    if (list) list.push(l.x)
+    else xs.set(l.page, [l.x])
+  })
+  for (const list of xs.values()) list.sort((a, b) => a - b)
+  // first index with value >= v
+  const lowerBound = (list: number[], v: number) => {
+    let lo = 0
+    let hi = list.length
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1
+      if (list[mid] < v) lo = mid + 1
+      else hi = mid
+    }
+    return lo
+  }
+  return (line) => {
+    const list = xs.get(line.page)
+    if (!list) return false
+    const tol = BULLET_INDENT_TOLERANCE * line.h
+    // this line is one of the matches itself, so two or more mean another one exists
+    return lowerBound(list, line.x + tol + 1e-9) - lowerBound(list, line.x - tol) >= 2
+  }
+}
+
 /**
  * For each line, whether a new paragraph starts there and whether its first token is a list marker.
  * `firstTokens[i]` / `secondTokens[i]` are the texts of line i's first two tokens ('' when absent).
@@ -68,15 +98,17 @@ export function paragraphBreaks(
   const thresholds = gapThresholds(lines, firstTokens)
   const breaks: boolean[] = lines.map(() => false)
   const bullets: boolean[] = lines.map(() => false)
+  const inDashList = dashColumns(lines, firstTokens)
   let item: { x: number | null } | null = null // inside a bullet item; x is the marker column when comparable
   lines.forEach((line, i) => {
     const first = firstTokens[i]
     const prev = i > 0 ? lines[i - 1] : null
     const sameFlow = !!prev && prev.page === line.page && !prev.jumpAfter
-    // A dash that continues running prose ("units" / "– the smallest") is text, not a list marker.
+    // A dash that continues running prose ("units" / "– the smallest") is text, not a list marker,
+    // unless other lines on the page start with a dash in the same column (a list).
     const proseDash =
       isDash(first) && sameFlow && item === null && !SENTENCE_END.test(lineText(prev!.parts)) &&
-      Math.abs(line.x - prev!.x) <= BULLET_INDENT_TOLERANCE * line.h && isLowercase(secondTokens[i])
+      Math.abs(line.x - prev!.x) <= BULLET_INDENT_TOLERANCE * line.h && isLowercase(secondTokens[i]) && !inDashList(line)
     if (isBulletGlyph(first) || (isDash(first) && !proseDash)) {
       bullets[i] = true
       breaks[i] = i > 0
