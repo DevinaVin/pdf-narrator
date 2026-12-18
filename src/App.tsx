@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { isFake } from './fakeMode'
 import { loadDocText, PdfError, type PdfErrorCode, type Position } from './text'
 import { DropZone, useFileDrop } from './ui/DropZone'
 import { FileButton } from './ui/FileButton'
@@ -13,8 +14,6 @@ const ERROR_COPY: Record<PdfErrorCode, string> = {
 const NO_TEXT = "This PDF looks like a scanned image, so there's no text to read. Scanned PDFs aren't supported yet."
 
 type Opened = Awaited<ReturnType<typeof loadDocText>> & { id: number; name: string }
-
-const isFake = new URLSearchParams(location.search).get('engine') === 'fake'
 
 async function load(file: File, signal: AbortSignal) {
   // Files of another known type are turned away before reading what may be gigabytes of video.
