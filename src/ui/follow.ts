@@ -35,6 +35,7 @@ export class Follower {
     on('wheel', () => this.#userMoved())
     on('touchmove', () => this.#userMoved())
     on('keydown', (e) => {
+      if (e.defaultPrevented) return // the player took it
       const onControl = (e.target as Element | null)?.closest?.('button, input, select, textarea')
       if (SCROLL_KEYS.has((e as KeyboardEvent).key) && !onControl) this.#userMoved()
     })

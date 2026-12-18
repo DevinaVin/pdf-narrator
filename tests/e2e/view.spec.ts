@@ -9,6 +9,11 @@ const COPY = {
   corrupt: "Couldn't open this file as a PDF.",
 }
 
+/** No clip ever starts to play, so the position moves only when a test moves it. player.spec.ts has the sound. */
+test.beforeEach(({ page }) => page.addInitScript(() => {
+  HTMLMediaElement.prototype.play = () => new Promise(() => {})
+}))
+
 const open = (page: Page, file: FileArg) => page.locator('input[type=file]').setInputFiles(file)
 const pageBox = (page: Page, n: number) => page.getByTestId(`page-${n}`)
 const layerReady = (page: Page, n: number) => expect(pageBox(page, n).locator('[data-item]').first()).toBeAttached()
@@ -295,7 +300,8 @@ for (const motion of ['reduce', 'no-preference'] as const) {
     await openNotes(page)
     const box = (await pageBox(page, 0).boundingBox())!
     const lineTop = (n: number) => box.y + notesLineY(n) * (box.width / 612)
-    await page.setViewportSize({ width: 1280, height: Math.round(lineTop(6) + 12) })
+    const bar = (await page.getByRole('region', { name: 'Player' }).boundingBox())!.height
+    await page.setViewportSize({ width: 1280, height: Math.round(lineTop(6) + 12 + bar) }) // the line is just above the player
     await page.mouse.click(box.x + 200, lineTop(6))
     await expect.poll(() => reading(page)).toBe('Mitochondria release energy')
     await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(50)
@@ -320,9 +326,11 @@ test('the line being read stays clear of an open message', async ({ page }) => {
     .toBeGreaterThan(header.height + 35)
 })
 
-/** Moves the reading position the way a player does, without a click. */
-const goTo = (page: Page, s: number) =>
-  page.evaluate((n) => (window as unknown as { __goTo: (p: { s: number; w: number }) => void }).__goTo({ s: n, w: 0 }), s)
+/** Moves the reading position on without a click on the page. */
+const next = (page: Page, times: number) =>
+  page.getByRole('button', { name: 'Next sentence' }).evaluate((button, n) => {
+    for (let i = 0; i < n; i++) (button as HTMLButtonElement).click()
+  }, times)
 const nextScrollEnd = (page: Page) => page.evaluateHandle(() => ({ done: new Promise((r) => window.addEventListener('scrollend', r, { once: true })) }))
 
 test("following goes on after the app's own smooth scroll", async ({ page }) => {
@@ -330,12 +338,12 @@ test("following goes on after the app's own smooth scroll", async ({ page }) => 
   await open(page, asFile('long.pdf', await longPdf(12)))
   await layerReady(page, 0)
   let end = await nextScrollEnd(page)
-  await goTo(page, 2)
+  await next(page, 2)
   await end.evaluate((e) => e.done.then(() => {}))
   await expect(pageBox(page, 2)).toBeInViewport()
-  await goTo(page, 4)
+  await next(page, 2)
   await page.waitForFunction((y) => scrollY > y + 20, await page.evaluate(() => scrollY)) // on its way
-  await goTo(page, 6)
+  await next(page, 2)
   await expect.poll(() => marked(page)).toEqual(['Sheet 7 talks about cells.'])
   await expect(pageBox(page, 6)).toBeInViewport()
 })
@@ -351,11 +359,11 @@ test('following waits for 5 s after the reader scrolls', async ({ page }) => {
   await page.mouse.wheel(0, 300)
   await end.evaluate((e) => e.done.then(() => {}))
   const y = await page.evaluate(() => scrollY)
-  await goTo(page, 6)
+  await next(page, 6)
   await expect.poll(() => reading(page)).toBe('Sheet 7 talks about cells.')
   expect(await page.evaluate(() => scrollY)).toBe(y)
   await page.clock.fastForward(5100)
-  await goTo(page, 7)
+  await next(page, 1)
   await expect(pageBox(page, 7)).toBeInViewport()
 })
 
@@ -364,6 +372,7 @@ test('scanned pdf shows message and still shows the page', async ({ page }) => {
   await open(page, fixture('scanned.pdf'))
   await expect(page.getByRole('alert')).toHaveText(COPY.scanned)
   await expect(pageBox(page, 0)).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Player' })).toHaveCount(0) // nothing to read
 })
 
 test('locked pdf shows message', async ({ page }) => {

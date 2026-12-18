@@ -1,10 +1,14 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { isFake } from './fakeMode'
+import { Listening } from './player/listening'
+import { voiceSources } from './player/sources'
+import { useReader } from './player/useReader'
 import { loadDocText, PdfError, type PdfErrorCode, type Position } from './text'
 import { DropZone, useFileDrop } from './ui/DropZone'
 import { FileButton } from './ui/FileButton'
 import { Notice } from './ui/Notice'
-import { PdfView } from './ui/PdfView'
+import { PdfView, type PdfViewHandle } from './ui/PdfView'
+import { PlayerBar } from './ui/PlayerBar'
 
 const ERROR_COPY: Record<PdfErrorCode, string> = {
   password: 'This PDF is password-protected. Remove the password and try again.',
@@ -12,6 +16,9 @@ const ERROR_COPY: Record<PdfErrorCode, string> = {
   failed: 'Something went wrong opening this PDF. Please try again.',
 }
 const NO_TEXT = "This PDF looks like a scanned image, so there's no text to read. Scanned PDFs aren't supported yet."
+
+/** Voice, speed and the natural voices, kept while documents come and go. */
+const listening = new Listening(voiceSources())
 
 type Opened = Awaited<ReturnType<typeof loadDocText>> & { id: number; name: string }
 
@@ -25,13 +32,18 @@ export function App() {
   const [opened, setOpened] = useState<Opened | null>(null)
   const [loading, setLoading] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [current, setCurrent] = useState<Position | null>(null)
+  const [picking, setPicking] = useState(false)
+  const voices = useSyncExternalStore(listening.subscribe, () => listening.state)
+  const reader = useReader(opened, listening, voices)
+  const { position, play, pause } = reader
+  const view = useRef<PdfViewHandle>(null)
   const name = useRef<HTMLHeadingElement>(null)
   const latest = useRef({ id: 0, load: new AbortController() })
 
   const open = useCallback(async (file: File) => {
     latest.current.load.abort() // a newer file replaces one that is still opening
     const { id, load: { signal } } = (latest.current = { id: latest.current.id + 1, load: new AbortController() })
+    pause()
     setLoading(file.name)
     setError(null)
     try {
@@ -41,7 +53,7 @@ export function App() {
         return
       }
       setOpened({ ...result, id, name: file.name })
-      setCurrent(null)
+      setPicking(false)
       setLoading(null)
       if (!result.text.sentences.length) setError(NO_TEXT)
     } catch (e) {
@@ -49,7 +61,9 @@ export function App() {
       setLoading(null)
       setError(ERROR_COPY[e instanceof PdfError ? e.code : 'failed'])
     }
-  }, [])
+  }, [pause])
+
+  useEffect(() => listening.start(), [])
 
   // Runs after the old pages have cancelled their own work.
   useEffect(() => {
@@ -63,14 +77,17 @@ export function App() {
 
   useEffect(() => {
     if (!isFake) return
-    const words = current && opened?.text.sentences[current.s]?.words
+    const words = position && opened?.text.sentences[position.s]?.words
     ;(window as { __reading?: string }).__reading = words ? words.map((w) => w.spoken).filter(Boolean).join(' ') : undefined
-  }, [opened, current])
+  }, [opened, position])
 
-  useEffect(() => {
-    // Lets tests move the reading position without a click, as the player will.
-    if (isFake) (window as { __goTo?: typeof setCurrent }).__goTo = setCurrent
-  }, [])
+  const onPlay = () => {
+    if (!play(null)) setPicking(true)
+    view.current?.follow()
+  }
+  const onWordClick = (p: Position) => {
+    if (!play(p)) setPicking(true)
+  }
 
   const dragging = useFileDrop(open)
   const status = <p role="status" className="status">{loading && `Opening ${loading}`}</p>
@@ -101,8 +118,17 @@ export function App() {
         {error && <Notice message={error} onDismiss={() => setError(null)} />}
       </header>
       <main className={dragging ? 'reader reader-dragging' : 'reader'}>
-        <PdfView key={opened.id} doc={opened.text} pdf={opened.doc} pages={opened.pages} current={current} onWordClick={setCurrent} />
+        <PdfView
+          key={opened.id} ref={view} doc={opened.text} pdf={opened.doc} pages={opened.pages}
+          current={position} onWordClick={onWordClick}
+        />
       </main>
+      {opened.text.sentences.length > 0 && (
+        <PlayerBar
+          player={reader.player} state={reader.state} problem={reader.problem} listening={listening} voices={voices}
+          picking={picking} onPicking={setPicking} onPlay={onPlay} onPause={pause}
+        />
+      )}
     </>
   )
 }

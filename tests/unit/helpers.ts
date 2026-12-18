@@ -25,3 +25,13 @@ export function build(pages: RawPage[], skipHeaders = true): DocText {
 export const spokenText = (s: { words: { spoken: string }[] }) =>
   s.words.map((w) => w.spoken).filter(Boolean).join(' ')
 export const sentenceTexts = (d: DocText) => d.sentences.map(spokenText)
+
+/** One sentence per text, the last one ending the paragraph. */
+export const docOf = (...texts: string[]): DocText => ({
+  pageCount: 1,
+  skippedLines: 0,
+  sentences: texts.map((text, i) => ({
+    paragraphEnd: i === texts.length - 1,
+    words: text.split(' ').map((spoken) => ({ spoken, refs: [] })),
+  })),
+})

@@ -19,7 +19,7 @@
   --highlight-word: #ffb92e;
 
   --top-bar: 52px;
-  /* The player bar will set this, so that nothing is read underneath it. */
+  /* The player bar sets this to its height, so that nothing is read underneath it. */
   --bottom-bar: 0px;
 }
 
@@ -57,6 +57,7 @@ body {
 }
 
 h1,
+h2,
 p {
   margin: 0;
 }
@@ -397,6 +398,361 @@ button {
 
 .hiddenCanvasElement {
   display: none;
+}
+
+/* Player */
+
+.player {
+  position: fixed;
+  z-index: 3;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  padding-bottom: env(safe-area-inset-bottom);
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.player-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 1.5rem;
+  align-items: center;
+  padding: 0.5rem 1rem;
+}
+
+.transport {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.bar-button,
+.play-button {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+}
+
+/* The same marigold as the marker on the page: this is what makes it move. */
+.play-button {
+  width: 72px;
+  height: 48px;
+  color: var(--paper-ink);
+  background: var(--highlight-word);
+}
+
+.play-button svg {
+  transition: opacity 0s;
+}
+
+/* Only a wait that can be noticed is worth showing. */
+.play-button[aria-busy='true'] svg {
+  opacity: 0.45;
+  transition-delay: 300ms;
+}
+
+.speed {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  min-height: 44px;
+}
+
+.speed input {
+  flex: 0 1 10rem;
+  min-width: 0;
+  height: 44px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.speed-value {
+  min-width: 2.5em;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.voice-button {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  justify-self: end;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 0 0.75rem;
+  border: 1px solid var(--ink-soft);
+  border-radius: 6px;
+  background: transparent;
+}
+
+.voice-button svg {
+  flex: none;
+}
+
+.voice-button-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.speed-name,
+.voice-button-label {
+  color: var(--ink-soft);
+}
+
+.solid-button {
+  min-height: 44px;
+  padding: 0.5rem 1rem;
+  border: 0;
+  border-radius: 6px;
+  color: var(--surface);
+  background: var(--accent);
+  font-weight: 600;
+}
+
+@media (hover: hover) {
+  .bar-button:hover {
+    background: var(--desk);
+  }
+
+  .play-button:hover {
+    background: var(--highlight);
+  }
+
+  .voice-button:hover {
+    border-color: var(--ink);
+    background: var(--desk);
+  }
+}
+
+.bar-message {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  align-items: center;
+  padding: 0.5rem 1rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.bar-message > p,
+.download {
+  flex: 1 1 14rem;
+}
+
+.bar-message-alert {
+  border-left: 4px solid var(--alert);
+}
+
+.bar-message-alert > p {
+  color: var(--alert);
+  font-weight: 550;
+}
+
+.player .quiet-button {
+  min-height: 44px;
+}
+
+.download {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  align-items: center;
+}
+
+.download progress {
+  flex: 1 1 8rem;
+  height: 8px;
+  border: 0;
+  border-radius: 2px;
+  background: var(--line);
+  appearance: none;
+}
+
+.download progress::-webkit-progress-bar {
+  border-radius: 2px;
+  background: var(--line);
+}
+
+.download progress::-webkit-progress-value {
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.download progress::-moz-progress-bar {
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.download-size {
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.picker {
+  position: absolute;
+  right: 1rem;
+  bottom: calc(100% + 8px);
+  width: 25rem;
+  max-height: calc(100vh - var(--top-bar) - var(--bottom-bar) - 16px);
+  max-height: calc(100dvh - var(--top-bar) - var(--bottom-bar) - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 1rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.picker-top {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.75rem 0;
+  background: var(--surface);
+}
+
+.picker h2 {
+  font-size: 1.125rem;
+}
+
+.picker fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.picker fieldset + fieldset {
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+}
+
+.picker legend {
+  float: left; /* keeps it inside the line above */
+  width: 100%;
+  padding: 0;
+  font-weight: 600;
+}
+
+.picker legend + * {
+  clear: both;
+}
+
+.picker-note {
+  color: var(--ink-soft);
+  text-wrap: pretty;
+}
+
+.picker-problem {
+  color: var(--alert);
+  font-weight: 550;
+}
+
+.picker-offer {
+  display: grid;
+  gap: 0.75rem;
+  justify-items: start;
+}
+
+.voice-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.voice {
+  display: flex;
+  align-items: center;
+}
+
+.voice-choice {
+  display: flex;
+  flex: 1;
+  gap: 0.75rem;
+  align-items: center;
+  min-width: 0;
+  min-height: 44px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.voice-choice input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.voice-choice input:checked + span {
+  padding: 0.05em 0.25em;
+  margin-left: -0.25em;
+  color: var(--paper-ink);
+  background: var(--highlight);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* The controls that are used most go to the bottom, next to the thumb. */
+@media (max-width: 47.99rem) {
+  .player-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 0.25rem 1rem;
+    padding: 0.25rem 0.75rem 0.5rem;
+  }
+
+  .transport {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    justify-content: space-between;
+    width: 100%;
+    max-width: 24rem;
+    margin: 0 auto;
+  }
+
+  .play-button {
+    width: 88px;
+    height: 52px;
+  }
+
+  .speed-name,
+  .voice-button-label {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+
+  .bar-message {
+    padding: 0.5rem 0.75rem;
+  }
+
+  .picker {
+    right: 0;
+    left: 0;
+    bottom: 100%;
+    width: auto;
+    border-width: 1px 0;
+    border-radius: 0;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

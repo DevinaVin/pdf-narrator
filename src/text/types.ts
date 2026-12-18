@@ -16,7 +16,8 @@ export interface Ref { page: number; item: number; start: number; end: number } 
 export interface Word { spoken: string; refs: Ref[] }       // >1 ref when dehyphenated across lines or split across items
 export interface Sentence { words: Word[]; paragraphEnd: boolean }
 export interface DocText { sentences: Sentence[]; pageCount: number; skippedLines: number }
-export interface Position { s: number; w: number }           // sentence index, word index in it
+/** Sentence index, and the index of a word in it. The player sends `w: -1` for a sentence read as a whole, with no word to mark. */
+export interface Position { s: number; w: number }
 
 export interface LinePart {
   item: number

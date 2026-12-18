@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type PointerEvent } from 'react'
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type MouseEvent, type PointerEvent, type Ref } from 'react'
 import type { PDFDocumentProxy } from 'pdfjs-dist/types/src/display/api'
 import type { DocText, Position, RawPage } from '../text'
 import { Follower, scrollDelta, type Extent } from './follow'
@@ -12,7 +12,13 @@ const MAX_SCALE = 1.4
 /** Moving further than this with the mouse button down selects text instead of clicking. */
 const DRAG_PX = 4
 
+export interface PdfViewHandle {
+  /** Scrolls to what is being read, and keeps following it even if the reader has just scrolled away. */
+  follow(): void
+}
+
 interface Props {
+  ref?: Ref<PdfViewHandle>
   doc: DocText
   pdf: PDFDocumentProxy
   /** From the same `loadDocText` call as `doc`, so that text offsets match. */
@@ -24,7 +30,7 @@ interface Props {
 /** A place in the document that stays meaningful when pages change size. */
 interface Anchor { page: number; fraction: number; y: number }
 
-export function PdfView({ doc, pdf, pages, current, onWordClick }: Props) {
+export function PdfView({ ref, doc, pdf, pages, current, onWordClick }: Props) {
   const root = useRef<HTMLDivElement>(null)
   const layers = useRef<Layers>(new Map())
   const follower = useRef<Follower | null>(null)
@@ -90,11 +96,18 @@ export function PdfView({ doc, pdf, pages, current, onWordClick }: Props) {
     return clearHighlight
   }, [paint, doc, pages, current])
 
-  useEffect(() => {
-    if (!current || follower.current!.paused) return
-    const where = readingExtent(root.current!, { doc, pages, current })
+  const keepInView = useCallback(() => {
+    if (follower.current!.paused) return
+    const where = readingExtent(root.current!, state.current)
     if (where) follower.current!.scrollBy(scrollDelta(where.sentence, where.word, readableView()), true)
-  }, [doc, pages, current])
+  }, [])
+  useEffect(keepInView, [keepInView, doc, pages, current])
+  useImperativeHandle(ref, () => ({
+    follow() {
+      follower.current!.resume()
+      keepInView()
+    },
+  }), [keepInView])
 
   const onPointerDown = (e: PointerEvent) => {
     pressed.current = { x: e.clientX, y: e.clientY, mouse: e.pointerType === 'mouse' }
@@ -131,7 +144,7 @@ interface Reading { doc: DocText; pages: RawPage[]; current: Position | null }
 
 const pageElement = (root: HTMLElement, page: number) => root.children[page] as HTMLElement | undefined
 
-/** The part of the window not covered by the header, which grows when it shows a message, and later the bar at the bottom. */
+/** The part of the window not covered by the header and the player bar, which both grow when they show a message. */
 function readableView(): Extent {
   const bottomBar = parseFloat(getComputedStyle(document.documentElement).scrollPaddingBottom) || 0
   return { top: document.querySelector('header')?.getBoundingClientRect().bottom ?? 0, bottom: window.innerHeight - bottomBar }
