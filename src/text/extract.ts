@@ -1,5 +1,5 @@
 import type { PDFDocumentProxy } from 'pdfjs-dist/types/src/display/api'
-import { pdfjs } from './pdfjs'
+import { assetUrls, pdfjs } from './pdfjs'
 import type { RawItem, RawPage } from './types'
 
 export type PdfErrorCode = 'password' | 'corrupt' | 'failed'
@@ -34,7 +34,7 @@ export async function extractPages(
   opts: { password?: string } = {},
 ): Promise<{ doc: PDFDocumentProxy; pages: RawPage[] }> {
   // pdf.js may detach the buffer it is given; callers still need their bytes.
-  const task = pdfjs.getDocument({ data: new Uint8Array(data.slice(0)), password: opts.password, verbosity: 0 })
+  const task = pdfjs.getDocument({ ...assetUrls, data: new Uint8Array(data.slice(0)), password: opts.password, verbosity: 0 })
   let doc: PDFDocumentProxy
   try {
     doc = await task.promise
@@ -68,7 +68,7 @@ export async function extractPages(
           hasEOL: it.hasEOL,
         })
       }
-      pages.push({ index: n - 1, height: sideways ? x1 - x0 : y1 - y0, items, textContent })
+      pages.push({ index: n - 1, width: sideways ? y1 - y0 : x1 - x0, height: sideways ? x1 - x0 : y1 - y0, items, textContent })
     }
     return { doc, pages }
   } catch (e) {

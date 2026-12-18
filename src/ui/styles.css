@@ -1,0 +1,403 @@
+/* Eucalyptus and spruce around a white page, with a marigold marker for what is being read. */
+:root {
+  color-scheme: light dark;
+  --font: 'Atkinson Hyperlegible Next Variable', 'Atkinson Hyperlegible', Verdana, sans-serif;
+
+  --desk: #d5dfda;
+  --surface: #e6edea;
+  --line: #a9bab3;
+  --ink: #17302b;
+  --ink-soft: #3f5751;
+  --accent: #14594c;
+  --alert: #8a2a1c;
+  --shadow: 0 1px 2px rgb(23 48 43 / 0.16), 0 8px 24px rgb(23 48 43 / 0.12);
+
+  /* The page is white in both themes, so these do not change. */
+  --paper: #fff;
+  --paper-ink: #17302b;
+  --highlight: #ffe48f;
+  --highlight-word: #ffb92e;
+
+  --top-bar: 52px;
+  /* The player bar will set this, so that nothing is read underneath it. */
+  --bottom-bar: 0px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --desk: #1d2c29;
+    --surface: #263835;
+    --line: #48605a;
+    --ink: #e4eeea;
+    --ink-soft: #b0c3bc;
+    --accent: #9ad4c3;
+    --alert: #ffb4a3;
+    --shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 8px 24px rgb(0 0 0 / 0.25);
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  background: var(--desk);
+  scroll-padding: var(--top-bar) 0 var(--bottom-bar);
+  scrollbar-gutter: stable;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  color: var(--ink);
+  font: 1rem/1.5 var(--font);
+}
+
+h1,
+p {
+  margin: 0;
+}
+
+button {
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+
+/* Start screen */
+
+.start {
+  display: grid;
+  gap: 2.5rem;
+  align-content: center;
+  max-width: 68rem;
+  min-height: 100vh;
+  min-height: 100dvh;
+  margin: 0 auto;
+  padding: 2rem 1.25rem;
+}
+
+.start h1 {
+  font-size: clamp(2.5rem, 1.6rem + 4vw, 4.25rem);
+  font-weight: 750;
+  line-height: 1;
+  letter-spacing: -0.03em;
+}
+
+.start-lead {
+  max-width: 24em;
+  margin-top: 1.25rem;
+  font-size: 1.25rem;
+  text-wrap: pretty;
+}
+
+.start-note {
+  margin-top: 0.75rem;
+  color: var(--ink-soft);
+}
+
+.sheet {
+  display: flex;
+  align-items: flex-start;
+  width: 100%;
+  min-height: 17rem;
+  padding: 1.75rem;
+  border: 0;
+  border-radius: 3px;
+  color: var(--paper-ink);
+  background: var(--paper);
+  box-shadow: var(--shadow);
+  text-align: left;
+  transition: transform 160ms ease-out;
+}
+
+.sheet-text {
+  font-size: clamp(1.625rem, 1.2rem + 2vw, 2.25rem);
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+}
+
+.sheet mark {
+  padding: 0.05em 0.15em;
+  margin-left: -0.15em;
+  color: inherit;
+  background: var(--highlight);
+  font-weight: 650;
+  transition: background-color 160ms ease-out;
+}
+
+.sheet-dragging mark {
+  background: var(--highlight-word);
+}
+
+.sheet-dragging {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+  transform: translateY(-4px);
+}
+
+/* Nothing to drag on a touch screen. */
+@media (hover: none) {
+  .sheet-drop {
+    display: none;
+  }
+}
+
+@media (hover: hover) {
+  .sheet:hover mark {
+    background: var(--highlight-word);
+  }
+}
+
+.start .status:not(:empty) {
+  margin-top: 1.5rem;
+  overflow-wrap: anywhere;
+}
+
+.start .notice {
+  margin-top: 1.5rem;
+}
+
+@media (min-width: 54rem) {
+  .start {
+    grid-template-columns: minmax(0, 1fr) 25rem;
+    gap: 5rem;
+    align-items: start;
+  }
+
+  .start-intro {
+    padding-top: 2.5rem;
+  }
+
+  .sheet {
+    aspect-ratio: 8.5 / 11;
+    padding: 2.75rem 2.5rem;
+  }
+}
+
+/* Messages */
+
+.notice {
+  display: flex;
+  gap: 1rem;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.75rem 1rem;
+  border-left: 4px solid var(--alert);
+  background: var(--surface);
+}
+
+.notice p {
+  max-width: 44em;
+  color: var(--alert);
+  font-weight: 550;
+}
+
+.quiet-button {
+  flex: none;
+  min-height: 36px;
+  padding: 0 0.75rem;
+  border: 1px solid var(--ink-soft);
+  border-radius: 6px;
+  background: transparent;
+}
+
+@media (hover: hover) {
+  .quiet-button:hover {
+    border-color: var(--ink);
+    background: var(--desk);
+  }
+}
+
+/* Reader */
+
+.top {
+  position: sticky;
+  z-index: 2;
+  top: 0;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.top-bar {
+  display: flex;
+  gap: 1rem;
+  align-items: center;
+  height: var(--top-bar);
+  padding: 0 1rem;
+}
+
+.top-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 1rem;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.top .status {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink-soft);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.top .notice {
+  border-top: 1px solid var(--line);
+}
+
+.reader {
+  padding: 12px 12px calc(12px + var(--bottom-bar));
+}
+
+.reader-dragging {
+  outline: 3px solid var(--accent);
+  outline-offset: -3px;
+}
+
+.page {
+  position: relative;
+  isolation: isolate;
+  margin: 0 auto 12px;
+  background: var(--paper);
+  box-shadow: var(--shadow);
+}
+
+@media (min-width: 48rem) {
+  .reader {
+    padding-top: 24px;
+  }
+
+  .page {
+    margin-bottom: 24px;
+  }
+}
+
+.page-drawing,
+.page-text {
+  position: absolute;
+  inset: 0;
+}
+
+.page-drawing canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* The text is invisible and lies over the drawing. Multiply keeps the letters below the marker dark. */
+.page-text {
+  overflow: clip;
+  mix-blend-mode: multiply;
+}
+
+.page-failed {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--paper-ink);
+  pointer-events: none;
+}
+
+::highlight(reading) {
+  background-color: var(--highlight, #ffe48f);
+}
+
+::highlight(reading-word) {
+  background-color: var(--highlight-word, #ffb92e);
+}
+
+/* For browsers without the CSS Custom Highlight API. */
+.textLayer span.reading {
+  background-color: var(--highlight);
+}
+
+.textLayer span.reading-word {
+  background-color: var(--highlight-word);
+}
+
+/* What pdf.js's TextLayer needs, after web/pdf_viewer.css in pdfjs-dist. */
+.textLayer {
+  --scale-round-x: 1px;
+  --scale-round-y: 1px;
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+
+  position: absolute;
+  inset: 0;
+  line-height: 1;
+  text-align: initial;
+  letter-spacing: normal;
+  -webkit-text-size-adjust: none;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+}
+
+.textLayer[data-main-rotation='90'] {
+  transform: rotate(90deg) translateY(-100%);
+}
+
+.textLayer[data-main-rotation='180'] {
+  transform: rotate(180deg) translate(-100%, -100%);
+}
+
+.textLayer[data-main-rotation='270'] {
+  transform: rotate(270deg) translateX(-100%);
+}
+
+.textLayer :is(span, br) {
+  position: absolute;
+  color: transparent;
+  white-space: pre;
+  cursor: pointer;
+  transform-origin: 0 0;
+}
+
+.textLayer > :not(.markedContent),
+.textLayer .markedContent span:not(.markedContent) {
+  --font-height: 0;
+  --scale-x: 1;
+  --rotate: 0deg;
+
+  z-index: 1;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+
+.textLayer .markedContent {
+  display: contents;
+}
+
+.textLayer ::selection {
+  background: rgb(20 89 76 / 0.3);
+}
+
+.textLayer br::selection {
+  background: transparent;
+}
+
+.hiddenCanvasElement {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+  }
+}

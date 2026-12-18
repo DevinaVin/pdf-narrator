@@ -1,7 +1,97 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { loadDocText, PdfError, type PdfErrorCode, type Position } from './text'
+import { DropZone, useFileDrop } from './ui/DropZone'
+import { FileButton } from './ui/FileButton'
+import { Notice } from './ui/Notice'
+import { PdfView } from './ui/PdfView'
+
+const ERROR_COPY: Record<PdfErrorCode, string> = {
+  password: 'This PDF is password-protected. Remove the password and try again.',
+  corrupt: "Couldn't open this file as a PDF.",
+  failed: 'Something went wrong opening this PDF. Please try again.',
+}
+const NO_TEXT = "This PDF looks like a scanned image, so there's no text to read. Scanned PDFs aren't supported yet."
+
+type Opened = Awaited<ReturnType<typeof loadDocText>> & { id: number; name: string }
+
+const isFake = new URLSearchParams(location.search).get('engine') === 'fake'
+
+async function load(file: File) {
+  // Files of another known type are turned away before reading what may be gigabytes of video.
+  if (file.type && file.type !== 'application/pdf' && !/\.pdf$/i.test(file.name)) throw new PdfError('corrupt')
+  return loadDocText(await file.arrayBuffer())
+}
+
 export function App() {
+  const [opened, setOpened] = useState<Opened | null>(null)
+  const [loading, setLoading] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [current, setCurrent] = useState<Position | null>(null)
+  const latest = useRef(0)
+
+  const open = useCallback(async (file: File) => {
+    const id = ++latest.current
+    setLoading(file.name)
+    setError(null)
+    try {
+      const result = await load(file)
+      if (id !== latest.current) {
+        void result.doc.destroy() // a newer file was chosen meanwhile
+        return
+      }
+      setOpened({ ...result, id, name: file.name })
+      setCurrent(null)
+      setLoading(null)
+      if (!result.text.sentences.length) setError(NO_TEXT)
+    } catch (e) {
+      if (id !== latest.current) return
+      setLoading(null)
+      setError(ERROR_COPY[e instanceof PdfError ? e.code : 'failed'])
+    }
+  }, [])
+
+  // Runs after the old pages have cancelled their own work.
+  useEffect(() => {
+    if (opened) return () => void opened.doc.destroy()
+  }, [opened])
+
+  useEffect(() => {
+    if (!isFake) return
+    const words = current && opened?.text.sentences[current.s]?.words
+    ;(window as { __reading?: string }).__reading = words ? words.map((w) => w.spoken).filter(Boolean).join(' ') : undefined
+  }, [opened, current])
+
+  const dragging = useFileDrop(open)
+  const status = <p role="status" className="status">{loading && `Opening ${loading}`}</p>
+
+  if (!opened) {
+    return (
+      <main className="start">
+        <div className="start-intro">
+          <h1>PDF Narrator</h1>
+          <p className="start-lead">Open a PDF and have it read to you, starting from any word you click.</p>
+          <p className="start-note">Your PDF stays on this device.</p>
+          {status}
+          {error && <Notice message={error} />}
+        </div>
+        <DropZone dragging={dragging} onFile={open} />
+      </main>
+    )
+  }
+
   return (
-    <main>
-      <h1>PDF Narrator</h1>
-    </main>
+    <>
+      <header className="top">
+        <div className="top-bar">
+          <h1 className="top-name" title={opened.name}>{opened.name}</h1>
+          {status}
+          <FileButton className="quiet-button" onFile={open}>Open another</FileButton>
+        </div>
+        {error && <Notice message={error} onDismiss={() => setError(null)} />}
+      </header>
+      <main className={dragging ? 'reader reader-dragging' : 'reader'}>
+        <PdfView key={opened.id} doc={opened.text} pdf={opened.doc} pages={opened.pages} current={current} onWordClick={setCurrent} />
+      </main>
+    </>
   )
 }

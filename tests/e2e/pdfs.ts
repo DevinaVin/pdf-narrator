@@ -1,0 +1,74 @@
+import { readFile } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
+import { degrees, PDFDocument, PDFName, PDFString, StandardFonts } from 'pdf-lib'
+import fontkit from '@pdf-lib/fontkit'
+
+export const fixture = (name: string) => fileURLToPath(new URL(`../fixtures/${name}`, import.meta.url))
+
+export const asFile = (name: string, bytes: Uint8Array) => ({ name, mimeType: 'application/pdf', buffer: Buffer.from(bytes) })
+
+const dejavu = () => readFile(fileURLToPath(new URL('../../node_modules/dejavu-fonts-ttf/ttf/DejaVuSans.ttf', import.meta.url)))
+
+/** Where each word of a line drawn in DejaVu Sans really sits on the page, worked out from the font, not from the app. */
+export async function wordCentres(line: string, x: number, size: number) {
+  const doc = await PDFDocument.create()
+  doc.registerFontkit(fontkit)
+  const font = await doc.embedFont(await dejavu())
+  return [...line.matchAll(/\S+/g)].map((m) => {
+    const left = font.widthOfTextAtSize(line.slice(0, m.index), size)
+    const right = font.widthOfTextAtSize(line.slice(0, m.index + m[0].length), size)
+    return { word: m[0], x: x + (left + right) / 2 }
+  })
+}
+
+/** `count` pages with one sentence each, "Page number N talks about cells.", at y=600. */
+export async function longPdf(count: number) {
+  const doc = await PDFDocument.create()
+  doc.registerFontkit(fontkit)
+  const font = await doc.embedFont(await dejavu(), { subset: true })
+  for (let n = 1; n <= count; n++) doc.addPage([612, 792]).drawText(`Sheet ${n} talks about cells.`, { x: 72, y: 600, size: 14, font })
+  return doc.save()
+}
+
+/** Portrait, wide, and one page per rotation, all reading "Alpha beta gamma." in displayed orientation at (80, 100) from the top left. */
+export const MIXED = [
+  { width: 612, height: 792, rotate: 0 },
+  { width: 960, height: 540, rotate: 0 },
+  { width: 612, height: 792, rotate: 90 },
+  { width: 612, height: 792, rotate: 180 },
+  { width: 500, height: 700, rotate: 270 },
+]
+export async function mixedPdf() {
+  const doc = await PDFDocument.create()
+  doc.registerFontkit(fontkit)
+  const font = await doc.embedFont(await dejavu(), { subset: true })
+  for (const { width: w, height: h, rotate } of MIXED) {
+    const page = doc.addPage([w, h])
+    page.setRotation(degrees(rotate))
+    const [x, y] = { 0: [80, h - 100], 90: [100, 80], 180: [w - 80, 100], 270: [w - 100, h - 80] }[rotate]!
+    page.drawText('Alpha beta gamma.', { x, y, size: 20, font, rotate: degrees(rotate) })
+  }
+  return doc.save()
+}
+
+/** Text in fonts that are not embedded: one that needs a bundled font file and one that needs a bundled cMap. */
+export async function nonEmbeddedFontsPdf() {
+  const doc = await PDFDocument.create()
+  const page = doc.addPage([612, 792])
+  page.drawText('\u2714\u2708', { x: 72, y: 700, size: 24, font: await doc.embedFont(StandardFonts.ZapfDingbats) })
+  const descriptor = doc.context.register(doc.context.obj({
+    Type: 'FontDescriptor', FontName: 'HeiseiMin-W3', Flags: 4, FontBBox: [0, -200, 1000, 900],
+    ItalicAngle: 0, Ascent: 900, Descent: -200, CapHeight: 700, StemV: 80,
+  }))
+  const descendant = doc.context.register(doc.context.obj({
+    Type: 'Font', Subtype: 'CIDFontType0', BaseFont: 'HeiseiMin-W3', FontDescriptor: descriptor, DW: 1000,
+    CIDSystemInfo: { Registry: PDFString.of('Adobe'), Ordering: PDFString.of('Japan1'), Supplement: 2 },
+  }))
+  const font = doc.context.register(doc.context.obj({
+    Type: 'Font', Subtype: 'Type0', BaseFont: 'HeiseiMin-W3', Encoding: 'UniJIS-UCS2-H', DescendantFonts: [descendant],
+  }))
+  page.node.setFontDictionary(PDFName.of('Jp'), font)
+  const stream = doc.context.register(doc.context.stream('BT /Jp 24 Tf 72 600 Td <65E5672C> Tj ET'))
+  page.node.addContentStream(stream)
+  return doc.save()
+}
