@@ -6,7 +6,7 @@
 
 **Architecture:** A Vite + React + TypeScript single-page app with no backend. pdf.js extracts text into a word-level document model (`DocText`) that keeps a reference back to the text-layer position of every word. A `Player` reads sentences from a `Position`. It gets audio from a `VoiceEngine`: Kokoro in a Web Worker (buffer engine), the browser's `speechSynthesis` (live engine), or a fake engine used in tests. Pure logic (cleanup, segmentation, timeline, voice filtering, settings) is unit-tested. The UI is covered by Playwright with the fake engine.
 
-**Tech Stack:** Vite 6, React 19, TypeScript (strict), `pdfjs-dist` 5, `kokoro-js` (model `onnx-community/Kokoro-82M-v1.0-ONNX`, dtype `q8`, device `wasm`), `@breezystack/lamejs` (MP3), Vitest + jsdom, Playwright, `pdf-lib` (dev only, to generate test fixtures). Deploy with GitHub Actions to Pages.
+**Tech Stack:** Vite 6, React 19, TypeScript (strict), `pdfjs-dist` 5, `kokoro-js` (model `onnx-community/Kokoro-82M-v1.0-ONNX`, WebGPU fp32 for live, WASM q8 for MP3 only where WebGPU is missing), `@breezystack/lamejs` (MP3), Vitest + jsdom, Playwright, `pdf-lib` (dev only, to generate test fixtures). Deploy with GitHub Actions to Pages.
 
 **Spec:** `docs/superpowers/specs/2026-12-17-pdf-read-aloud-design.md`
 
@@ -175,8 +175,19 @@ export function measureRealtimeFactor(e: BufferEngine, voiceId: string): Promise
 export const LIVE_OK_FACTOR = 0.6
 ```
 - `systemVoices` keeps only `lang` starting with `en`. It hides voices whose names match `/compact|eSpeak|Google (?!.*Natural)/i` unless none remain. It sorts names matching `/Natural|Enhanced|Premium|Neural/i` first, and adds ` · online` when `localService === false`.
+- **Voice modes (owner's decision, replaces the WASM-for-everything plan):** live natural voices use `{dtype: 'fp32', device: 'webgpu'}` (326 MB), loaded only after the user asks. MP3 export without WebGPU uses `{dtype: 'q8', device: 'wasm'}` (92 MB). `fp16` is not used: its audio was badly off.
+```ts
+export type KokoroMode = 'webgpu' | 'wasm'
+export const MODEL_MB: Record<KokoroMode, number> = { webgpu: 326, wasm: 92 }
+export function naturalLiveSupported(): Promise<boolean>        // WebGPU adapter present and not a phone or tablet
+export function modelCached(mode: KokoroMode): Promise<boolean>  // all needed files already in the browser's cache
+export function createKokoroEngine(mode: KokoroMode): BufferEngine & { dispose(): void } // loads nothing until ready() is called
+export function splitForVoice(text: string, maxChars?: number): string[]  // voices.ts
+```
+- **No lost words:** Kokoro silently truncates long input. `splitForVoice` cuts long text at clause punctuation, then at spaces, into pieces that fit, and engines join the pieces into one clip. The system engine speaks long sentences in pieces too, because some browsers cut off long utterances. Joining the pieces gives back exactly the same words.
+- The onnxruntime wasm files are served from the app's own build. Model files and voice files are the only requests to Hugging Face.
 - `KOKORO_VOICES`: `af_heart` "Heart, warm (US, female)" (the default), `af_bella`, `af_nicole`, `am_michael`, `am_fenrir`, `bf_emma`, `bf_isabella`, `bm_george`, `bm_fable`. The builder writes the labels in the same style. Ids come from `tts.list_voices()` at runtime, filtered to this list.
-- The worker loads `KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX', {dtype: 'q8', device: 'wasm', progress_callback})` and posts progress. `synthesize` → `tts.generate(text, {voice})` → `{audio, sampling_rate}`. Requests are served in order, and an aborted request is dropped.
+- The worker loads `KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX', {dtype, device, progress_callback})` for its mode and posts progress across all files. `synthesize` → `tts.generate(text, {voice})` → `{audio, sampling_rate}`. Requests are served in order, and an aborted request is dropped.
 - `fakeEngine` (buffer) returns silence that lasts `0.06 s × text.length` after a 10 ms delay. It appends each text to `window.__spoken`.
 
 - [ ] **Step 1: failing tests:** `voices.test.ts`: hides eSpeak, marks online, ranks "Microsoft Aria Online (Natural)" first, keeps a fallback when everything is low quality. `wav.test.ts`: 24000 samples at 24 kHz → Blob size 44 + 48000 bytes, header starts with "RIFF".
@@ -210,8 +221,9 @@ export class Player extends EventTarget {   // events: 'position' {detail: Posit
 - `playFrom({s, w > 0})` synthesizes `textFrom`, a partial sentence, and caches it under the key `s:w`, separate from the full sentence.
 - `setVoice` aborts the look-ahead and applies from the next sentence. `setRate` updates the current element right away.
 - Media Session: set the title to the file name, and register handlers for `play`, `pause`, `seekbackward`, `seekforward`, `previoustrack`, and `nexttrack`.
-- Engine choice at startup: while Kokoro loads, use the best system voice. When it's ready, run `measureRealtimeFactor`. If it is ≤ `LIVE_OK_FACTOR`, switch to the user's Kokoro voice (or `af_heart`) at the next sentence. Otherwise keep the system voice and show "Natural voices are slow on this device. Best results: make the MP3 on a laptop."
-- PlayerBar: play/pause, −10 s, +10 s, previous/next sentence, a speed slider (0.5–2, step 0.1, showing "1.0×"), the voice picker with a ▶ preview for each voice, and a model download progress bar with "Downloading voice (only happens once)". Keyboard: Space toggles, ←/→ = ∓10 s.
+- Engine choice at startup: start with the best system voice. If `naturalLiveSupported()` and the model is already cached, load it in the background without asking. If it is supported but not cached, show the button "Get natural voices (326 MB, one time)" and download only when pressed, with progress, cancel and retry. When the model is ready, run `measureRealtimeFactor`. If it is ≤ `LIVE_OK_FACTOR`, switch to the user's Kokoro voice (or `af_heart`) at the next sentence. Otherwise keep the system voice and show "Natural voices are slow on this device. Best results: make the MP3 on a faster computer." Where it isn't supported, show no button.
+- If the browser has no usable English system voice and no natural voice yet, say so and point to the download button where available.
+- PlayerBar: play/pause, −10 s, +10 s, previous/next sentence, a speed slider (0.5–2, step 0.1, showing "1.0×"), the voice picker with a ▶ preview for each voice, and a model download progress bar with "Downloading natural voices (one time)". Keyboard: Space toggles, ←/→ = ∓10 s.
 
 - [ ] **Step 1: failing tests:** `timeline.test.ts`:
   - `textFrom` mid-sentence returns from the clicked word.
@@ -252,7 +264,7 @@ export class Player extends EventTarget {   // events: 'position' {detail: Posit
 **Interfaces:**
 - `encodeMp3(chunks: Float32Array[], sampleRate: number): Blob` (mono, 64 kbps, `audio/mpeg`).
 - `exportDoc(doc, engine: BufferEngine, voiceId, from: Position | null, onProgress: (done: number, total: number) => void, signal): Promise<Blob>`. It uses the same pauses as the Player (250/600 ms) and encodes incrementally, so memory stays bounded for long documents.
-- The dialog offers "Whole document" and "From current position", with an estimate computed as `chars × SECS_PER_CHAR × realtimeFactor`. If the estimate is over 10 minutes, it shows a warning. It has a progress bar and Cancel. If the current voice is a system voice, the export uses the Kokoro default and says so ("Device voices can't be saved to a file, so the MP3 uses the Heart voice."). The file name is `<pdf name>.mp3`.
+- The dialog offers "Whole document" and "From current position", with an estimate computed as `chars × SECS_PER_CHAR × realtimeFactor`. If the estimate is over 10 minutes, it shows a warning. It has a progress bar and Cancel. The export uses the WebGPU model where it is supported, otherwise WASM q8. If the model isn't cached yet, the dialog shows its size (326 MB or 92 MB) and downloads it only after the user confirms. If the current voice is a system voice, the export uses the Kokoro default and says so ("Device voices can't be saved to a file, so the MP3 uses the Heart voice."). The file name is `<pdf name>.mp3`.
 
 - [ ] **Step 1: failing tests:** 1 s of a 440 Hz sine at 24 kHz → a Blob > 0 bytes whose first bytes are an MPEG frame sync (`0xFF`, then `(b & 0xE0) === 0xE0`). In `exportDoc` with the fake engine on a 3-sentence doc, `onProgress` is called 3 times and ends `(3, 3)`. Aborting stops further synthesize calls.
 - [ ] **Step 2–4:** Run `npm test` (FAIL) → implement → `npm test` (PASS). By hand: export `notes.pdf` and play it in QuickTime/VLC.

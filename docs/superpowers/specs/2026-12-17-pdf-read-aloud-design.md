@@ -95,15 +95,19 @@ These are the builder-facing technical choices, made during design:
   page canvas plus its text layer. Pages are rendered lazily as they scroll
   into view so documents with hundreds of pages stay fast.
 - **Voices:** Kokoro TTS (open-source, Apache-2.0), run in the browser via
-  `kokoro-js` inside a **Web Worker**, on WASM with the q8 quantized model (WebGPU needs the
-  ~300 MB fp32 model, so it is deferred past v1). It offers several US/UK English voices (male and female) and
-  natural-sounding speech, and it's free. The model (~80–90 MB, quantized) is
-  downloaded once on first use and cached by the browser; show a one-time
-  progress bar ("Downloading voice, only happens once").
-- **Instant fallback:** while the Kokoro model downloads, or if the device
-  can't run it, use the browser's built-in `speechSynthesis` voices so the
-  user can start listening right away. Switch to the natural voice when it's
-  ready (at the next sentence boundary).
+  `kokoro-js` inside a **Web Worker**. It offers several US/UK English voices
+  (male and female). Measured on an Apple M5 Max, as seconds of work per
+  second of speech: WASM q8 1.13 (too slow to listen live), WebGPU fp32 0.07.
+  WebGPU fp16 was as fast but its audio was badly off. So:
+  - **Live listening** uses WebGPU with the full model (326 MB), downloaded
+    only when the user presses "Get natural voices (326 MB, one time)". The
+    browser normally keeps it, and later visits load it without asking.
+  - **Phones, and browsers without WebGPU,** use the device's own voices for
+    live listening. For an MP3 they can use the smaller WASM q8 model (92 MB),
+    which is slow; the size and estimated time are shown first.
+- **Instant start:** the browser's built-in `speechSynthesis` voices work
+  right away, before or without the natural voice download. When the natural
+  voice is ready, reading switches to it at the next sentence boundary.
 - **Sentence splitting:** `Intl.Segmenter` (sentence granularity) over the
   text extracted from each page. Each sentence keeps a mapping back to its
   text-layer spans so it can be highlighted and clicked.
@@ -130,7 +134,7 @@ These are the builder-facing technical choices, made during design:
   "Online (Natural)") are labeled **online** in the picker, because the
   text being read is sent to that company.
 - **Slow devices (decision 1a, approved):** on first use,
-  run a quick speed check by generating one sentence with Kokoro. If it is
+  run a quick speed check by generating one sentence with the natural voice, once downloaded. If it is
   fast enough for live playback, use it. If not, default to the best
   system voice and show a short note: "Natural voices are slow on this
   device. Best results: make the MP3 on a laptop." MP3 export on a slow
