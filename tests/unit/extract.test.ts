@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { degrees, PDFDocument } from 'pdf-lib'
 import fontkit from '@pdf-lib/fontkit'
 import { classifyError, loadDocText } from '../../src/text'
@@ -42,5 +42,27 @@ describe('classifyError', () => {
     expect(classifyError({ name: 'MissingPDFException' })).toBe('corrupt')
     expect(classifyError(new Error('boom'))).toBe('failed')
     expect(classifyError(undefined)).toBe('failed')
+  })
+})
+
+describe('cancelling', () => {
+  it('stops reading pages and releases the document', async () => {
+    const pdf = await PDFDocument.create()
+    for (let i = 0; i < 30; i++) pdf.addPage()
+    const bytes = await pdf.save()
+    const { doc } = await loadDocText(bytes.slice().buffer)
+    const proto = Object.getPrototypeOf(doc) as typeof doc // pdf.js does not export the class
+    await doc.destroy()
+    const getPage = vi.spyOn(proto, 'getPage')
+    const destroy = vi.spyOn(proto, 'destroy')
+    const load = new AbortController()
+    getPage.mockImplementationOnce(function (this: typeof doc, n) {
+      load.abort()
+      return this.getPage(n)
+    })
+    await expect(loadDocText(bytes.slice().buffer, { signal: load.signal })).rejects.toThrow()
+    expect(getPage.mock.calls.length).toBeLessThan(5)
+    expect(destroy).toHaveBeenCalledOnce()
+    vi.restoreAllMocks()
   })
 })

@@ -3,6 +3,8 @@ export interface Extent { top: number; bottom: number }
 
 /** How long auto-scroll stays out of the way after the reader scrolls. */
 const PAUSE_MS = 5000
+/** A smooth scroll that gets a new target can drift a little the old way first. */
+const WRONG_WAY_PX = 50
 const hasScrollEnd = typeof window !== 'undefined' && 'onscrollend' in window
 const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '])
 
@@ -21,6 +23,9 @@ export function scrollDelta(sentence: Extent, word: Extent, view: Extent): numbe
 /** Scrolls the window for the app and tells its own scrolling apart from the reader's. */
 export class Follower {
   #own = false
+  #target = 0
+  /** The closest the current scroll has come to its target. */
+  #closest = 0
   #timer = 0
   #pausedUntil = 0
   #stop = new AbortController()
@@ -33,8 +38,16 @@ export class Follower {
       const onControl = (e.target as Element | null)?.closest?.('button, input, select, textarea')
       if (SCROLL_KEYS.has((e as KeyboardEvent).key) && !onControl) this.#userMoved()
     })
-    // Scrollbar drags and everything else only show up as scroll events.
-    on('scroll', () => (this.#own ? this.#expectEnd(150) : this.#userMoved()))
+    on('pointerdown', (e) => {
+      if ((e as PointerEvent).clientX >= document.documentElement.clientWidth) this.#userMoved() // on the scrollbar
+    })
+    // Not every browser reports presses on the scrollbar, so also notice a page that moves the wrong way.
+    on('scroll', () => {
+      const distance = Math.abs(window.scrollY - this.#target)
+      if (!this.#own || distance > this.#closest + WRONG_WAY_PX) return this.#userMoved()
+      this.#closest = Math.min(this.#closest, distance)
+      this.#expectEnd(150)
+    })
     on('scrollend', () => (this.#own = false))
   }
 
@@ -51,6 +64,8 @@ export class Follower {
     const top = Math.max(0, Math.min(window.scrollY + delta, limit))
     if (Math.abs(top - window.scrollY) < 1) return
     this.#own = true
+    this.#target = top
+    this.#closest = Math.abs(top - window.scrollY)
     this.#expectEnd(1000)
     window.scrollTo({ top, behavior: smooth && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'instant' })
   }

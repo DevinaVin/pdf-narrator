@@ -16,10 +16,10 @@ type Opened = Awaited<ReturnType<typeof loadDocText>> & { id: number; name: stri
 
 const isFake = new URLSearchParams(location.search).get('engine') === 'fake'
 
-async function load(file: File) {
+async function load(file: File, signal: AbortSignal) {
   // Files of another known type are turned away before reading what may be gigabytes of video.
   if (file.type && file.type !== 'application/pdf' && !/\.pdf$/i.test(file.name)) throw new PdfError('corrupt')
-  return loadDocText(await file.arrayBuffer())
+  return loadDocText(await file.arrayBuffer(), { signal })
 }
 
 export function App() {
@@ -27,16 +27,18 @@ export function App() {
   const [loading, setLoading] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [current, setCurrent] = useState<Position | null>(null)
-  const latest = useRef(0)
+  const name = useRef<HTMLHeadingElement>(null)
+  const latest = useRef({ id: 0, load: new AbortController() })
 
   const open = useCallback(async (file: File) => {
-    const id = ++latest.current
+    latest.current.load.abort() // a newer file replaces one that is still opening
+    const { id, load: { signal } } = (latest.current = { id: latest.current.id + 1, load: new AbortController() })
     setLoading(file.name)
     setError(null)
     try {
-      const result = await load(file)
-      if (id !== latest.current) {
-        void result.doc.destroy() // a newer file was chosen meanwhile
+      const result = await load(file, signal)
+      if (signal.aborted) {
+        void result.doc.destroy()
         return
       }
       setOpened({ ...result, id, name: file.name })
@@ -44,7 +46,7 @@ export function App() {
       setLoading(null)
       if (!result.text.sentences.length) setError(NO_TEXT)
     } catch (e) {
-      if (id !== latest.current) return
+      if (signal.aborted) return
       setLoading(null)
       setError(ERROR_COPY[e instanceof PdfError ? e.code : 'failed'])
     }
@@ -55,11 +57,21 @@ export function App() {
     if (opened) return () => void opened.doc.destroy()
   }, [opened])
 
+  // The start screen took the focus with it. Put it at the top, next to "Open another".
+  useEffect(() => {
+    if (opened && document.activeElement === document.body) name.current?.focus({ preventScroll: true })
+  }, [opened])
+
   useEffect(() => {
     if (!isFake) return
     const words = current && opened?.text.sentences[current.s]?.words
     ;(window as { __reading?: string }).__reading = words ? words.map((w) => w.spoken).filter(Boolean).join(' ') : undefined
   }, [opened, current])
+
+  useEffect(() => {
+    // Lets tests move the reading position without a click, as the player will.
+    if (isFake) (window as { __goTo?: typeof setCurrent }).__goTo = setCurrent
+  }, [])
 
   const dragging = useFileDrop(open)
   const status = <p role="status" className="status">{loading && `Opening ${loading}`}</p>
@@ -83,7 +95,7 @@ export function App() {
     <>
       <header className="top">
         <div className="top-bar">
-          <h1 className="top-name" title={opened.name}>{opened.name}</h1>
+          <h1 ref={name} tabIndex={-1} className="top-name" title={opened.name}>{opened.name}</h1>
           {status}
           <FileButton className="quiet-button" onFile={open}>Open another</FileButton>
         </div>

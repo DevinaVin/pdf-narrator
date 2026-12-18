@@ -72,3 +72,28 @@ export async function nonEmbeddedFontsPdf() {
   page.node.addContentStream(stream)
   return doc.save()
 }
+
+/** One page per pair, in points: `pitch` between the lines of the left column, and how far below the middle line's baseline the test clicks. */
+export const COLUMNS = [18, 22, 26].flatMap((pitch) => [6, 10, 14].map((below) => ({ pitch, below })))
+/** Baseline of the middle left line, from the top. */
+export const COLUMN_LINE = 300
+/**
+ * Two columns of 10 pt text, the right one starting at x=318. Its lines are shifted so that one is level with the click.
+ * The left column ends with a short line, "lefty ends.", which also has a level line beside it.
+ */
+export async function columnsPdf() {
+  const doc = await PDFDocument.create()
+  doc.registerFontkit(fontkit)
+  const font = await doc.embedFont(await dejavu(), { subset: true })
+  for (const { pitch, below } of COLUMNS) {
+    const page = doc.addPage([612, 792])
+    const put = (text: string, x: number, fromTop: number) => page.drawText(text, { x, y: 792 - fromTop, size: 10, font })
+    for (let i = -4; i <= 4; i++) {
+      put('lefta leftb leftc leftd lefte leftf leftg lefth', 54, COLUMN_LINE + i * pitch)
+      put('righta rightb rightc rightd righte rightf', 318, COLUMN_LINE + below + 3 + i * pitch)
+    }
+    put('lefty ends.', 54, COLUMN_LINE + 5 * pitch)
+    put('righta rightb rightc', 318, COLUMN_LINE + 5 * pitch)
+  }
+  return doc.save()
+}

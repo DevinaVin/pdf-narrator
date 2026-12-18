@@ -9,7 +9,7 @@ import { PageView } from './PageView'
 /** Pages fill the available width up to this, and are never enlarged more than this. */
 const MAX_PAGE_WIDTH = 1000
 const MAX_SCALE = 1.4
-/** Moving further than this with the button down selects text instead of clicking. */
+/** Moving further than this with the mouse button down selects text instead of clicking. */
 const DRAG_PX = 4
 
 interface Props {
@@ -29,7 +29,7 @@ export function PdfView({ doc, pdf, pages, current, onWordClick }: Props) {
   const layers = useRef<Layers>(new Map())
   const follower = useRef<Follower | null>(null)
   const anchor = useRef<Anchor | null>(null)
-  const pressed = useRef<{ x: number; y: number } | null>(null)
+  const pressed = useRef<{ x: number; y: number; mouse: boolean } | null>(null)
   const [layout, setLayout] = useState<{ width: number; pixelRatio: number } | null>(null)
   const scaleOf = (page: RawPage) => Math.min(Math.min(layout!.width, MAX_PAGE_WIDTH) / page.width!, MAX_SCALE)
 
@@ -97,18 +97,22 @@ export function PdfView({ doc, pdf, pages, current, onWordClick }: Props) {
   }, [doc, pages, current])
 
   const onPointerDown = (e: PointerEvent) => {
-    pressed.current = { x: e.clientX, y: e.clientY }
+    pressed.current = { x: e.clientX, y: e.clientY, mouse: e.pointerType === 'mouse' }
   }
 
   const onClick = (e: MouseEvent) => {
     const from = pressed.current
     pressed.current = null
-    if (from && Math.hypot(e.clientX - from.x, e.clientY - from.y) > DRAG_PX) return
+    if (from?.mouse && Math.hypot(e.clientX - from.x, e.clientY - from.y) > DRAG_PX) return
+    // For a finger or pen the browser tells taps from scrolls itself; only a long press that selected text is left out.
+    if (from && !from.mouse && !getSelection()?.isCollapsed) return
     if (e.detail > 1 || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey) return // selecting a word, or extending a selection
-    const index = Number((e.target as Element).closest<HTMLElement>('[data-page]')?.dataset.page ?? NaN)
+    // A finger can slide onto the next line before it lifts; what counts is where it came down.
+    const { x, y } = from && !from.mouse ? from : { x: e.clientX, y: e.clientY }
+    const index = Number(document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-page]')?.dataset.page ?? NaN)
     const spans = layers.current.get(index)
     if (!spans) return
-    const word = wordFromPoint(doc, pages[index], spans, scaleOf(pages[index]), e.clientX, e.clientY)
+    const word = wordFromPoint(doc, pages[index], spans, scaleOf(pages[index]), x, y)
     if (!word) return
     follower.current!.resume()
     onWordClick(word)
@@ -127,10 +131,10 @@ interface Reading { doc: DocText; pages: RawPage[]; current: Position | null }
 
 const pageElement = (root: HTMLElement, page: number) => root.children[page] as HTMLElement | undefined
 
-/** The part of the window not covered by the bars at the top and, later, the bottom. */
+/** The part of the window not covered by the header, which grows when it shows a message, and later the bar at the bottom. */
 function readableView(): Extent {
-  const style = getComputedStyle(document.documentElement)
-  return { top: parseFloat(style.scrollPaddingTop) || 0, bottom: window.innerHeight - (parseFloat(style.scrollPaddingBottom) || 0) }
+  const bottomBar = parseFloat(getComputedStyle(document.documentElement).scrollPaddingBottom) || 0
+  return { top: document.querySelector('header')?.getBoundingClientRect().bottom ?? 0, bottom: window.innerHeight - bottomBar }
 }
 
 /** Where the current sentence and word are, also when their page is not drawn. */

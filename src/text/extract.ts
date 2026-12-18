@@ -29,10 +29,12 @@ function displayed(rotate: number, w: number, h: number) {
   }
 }
 
+/** Rejects with the signal's reason, and closes the document, once `signal` is aborted. */
 export async function extractPages(
   data: ArrayBuffer,
-  opts: { password?: string } = {},
+  opts: { password?: string; signal?: AbortSignal } = {},
 ): Promise<{ doc: PDFDocumentProxy; pages: RawPage[] }> {
+  opts.signal?.throwIfAborted()
   // pdf.js may detach the buffer it is given; callers still need their bytes.
   const task = pdfjs.getDocument({ ...assetUrls, data: new Uint8Array(data.slice(0)), password: opts.password, verbosity: 0 })
   let doc: PDFDocumentProxy
@@ -45,6 +47,7 @@ export async function extractPages(
   try {
     const pages: RawPage[] = []
     for (let n = 1; n <= doc.numPages; n++) {
+      opts.signal?.throwIfAborted()
       const page = await doc.getPage(n)
       const [x0, y0, x1, y1] = page.view
       const rotate = (((page.rotate ?? 0) % 360) + 360) % 360
@@ -73,6 +76,7 @@ export async function extractPages(
     return { doc, pages }
   } catch (e) {
     void doc.destroy().catch(() => {})
+    opts.signal?.throwIfAborted()
     throw new PdfError(classifyError(e), e)
   }
 }

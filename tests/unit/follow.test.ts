@@ -45,7 +45,7 @@ describe('Follower', () => {
     fake.setTimeout = setTimeout
     fake.scrollY = 0
     vi.stubGlobal('window', fake)
-    vi.stubGlobal('document', { documentElement: { scrollHeight: 5000 } })
+    vi.stubGlobal('document', { documentElement: { scrollHeight: 5000, clientWidth: 985 } })
     vi.stubGlobal('matchMedia', () => ({ matches: false }))
     follower = new Follower()
   })
@@ -70,6 +70,22 @@ describe('Follower', () => {
     expect(follower.paused).toBe(true)
     vi.advanceTimersByTime(200)
     expect(follower.paused).toBe(false)
+  })
+
+  it('pauses when the reader takes the scrollbar during its own scroll', () => {
+    follower.scrollBy(300, true)
+    fake.dispatchEvent(Object.assign(new Event('pointerdown'), { clientX: 400 })) // on the page
+    expect(follower.paused).toBe(false)
+    fake.dispatchEvent(Object.assign(new Event('pointerdown'), { clientX: 990 })) // on the scrollbar
+    expect(follower.paused).toBe(true)
+  })
+
+  it('pauses when the page moves away from where its own scroll was going', () => {
+    follower.scrollBy(1000, true)
+    fake.scrollTo({ top: 1000 })
+    expect(follower.paused).toBe(false)
+    fake.scrollTo({ top: 700 })
+    expect(follower.paused).toBe(true)
   })
 
   it('resumes at once when asked', () => {

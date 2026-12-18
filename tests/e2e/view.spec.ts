@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { asFile, fixture, longPdf, MIXED, mixedPdf, nonEmbeddedFontsPdf, wordCentres } from './pdfs'
+import { asFile, COLUMN_LINE, COLUMNS, columnsPdf, fixture, longPdf, MIXED, mixedPdf, nonEmbeddedFontsPdf, wordCentres } from './pdfs'
 
 type FileArg = Parameters<ReturnType<Page['locator']>['setInputFiles']>[0]
 
@@ -71,17 +71,117 @@ test('a click lands on the exact word', async ({ page }) => {
   }
 })
 
-test('older browsers get the same click and highlight through plain spans', async ({ page }) => {
+test('older browsers draw the page and get the same click and highlight', async ({ page }) => {
+  const removeNewApis = () => {
+    for (const type of [Map, WeakMap]) {
+      delete (type.prototype as { getOrInsert?: unknown }).getOrInsert
+      delete (type.prototype as { getOrInsertComputed?: unknown }).getOrInsertComputed
+    }
+  }
+  await page.addInitScript(removeNewApis)
   await page.addInitScript(() => {
     delete (CSS as { highlights?: unknown }).highlights
     delete (Document.prototype as { caretPositionFromPoint?: unknown }).caretPositionFromPoint
   })
+  let workerPatched = false
+  await page.route(/pdf\.worker/, async (route) => {
+    const response = await route.fetch()
+    workerPatched = true
+    await route.fulfill({ response, body: `(${removeNewApis})();\n${await response.text()}` })
+  })
   await openNotes(page)
+  expect(workerPatched).toBe(true)
   expect(await page.evaluate(() => 'highlights' in CSS || 'caretPositionFromPoint' in document)).toBe(false)
+  // Some of the pixels are dark: the text was really drawn.
+  await expect.poll(() => pageBox(page, 0).locator('canvas').evaluateAll(([canvas]) => {
+    if (!canvas) return 0
+    const { width, height } = canvas as HTMLCanvasElement
+    const { data } = (canvas as HTMLCanvasElement).getContext('2d')!.getImageData(0, 0, width, height)
+    return data.filter((v, i) => i % 4 === 0 && v < 80).length
+  })).toBeGreaterThan(500)
   await clickDivides(page)
   await expect(page.locator('.reading')).toHaveText(['The cell', 'divides fast.'])
   await clickAt(page, 0, 85, notesLineY(0))
   await expect(page.locator('.reading')).toHaveText([/^Biology notes/, /^change/])
+})
+
+test('a click between lines stays in its column', async ({ page }) => {
+  await page.goto('./?engine=fake')
+  await open(page, asFile('columns.pdf', await columnsPdf()))
+  const got: string[] = []
+  for (const [n, { pitch, below }] of COLUMNS.entries()) {
+    await pageBox(page, n).scrollIntoViewIfNeeded()
+    await layerReady(page, n)
+    await clickAt(page, n, 250, COLUMN_LINE + below)
+    got.push(`${pitch}/${below} ${(await markedWord(page)).slice(0, 4)}`)
+    // Just past a short line: that line, not the longer one above it, nor the level one in the other column.
+    for (const x of [125, 200]) {
+      await clickAt(page, n, x, COLUMN_LINE + 5 * pitch - 4)
+      expect(await markedWord(page)).toBe('ends.')
+    }
+  }
+  expect(got).toEqual(COLUMNS.map(({ pitch, below }) => `${pitch}/${below} left`))
+})
+
+test.describe('touch', () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 412, height: 800 } })
+
+  async function finger(page: Page) {
+    const cdp = await page.context().newCDPSession(page)
+    const send = (type: 'touchStart' | 'touchMove' | 'touchEnd', x: number, y: number) =>
+      cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] })
+    return { down: (x: number, y: number) => send('touchStart', x, y), move: (x: number, y: number) => send('touchMove', x, y), up: () => send('touchEnd', 0, 0) }
+  }
+  async function spot(page: Page, line: number, word: string, text: string) {
+    const box = (await pageBox(page, 0).boundingBox())!
+    const { x } = (await wordCentres(text, 72, 12)).find((w) => w.word === word)!
+    return { x: box.x + (x * box.width) / 612, y: box.y + (notesLineY(line) * box.width) / 612 }
+  }
+
+  test('a wobbly tap still picks the word, a scroll does not', async ({ page }) => {
+    await openNotes(page)
+    const touch = await finger(page)
+    const targets = [[0, 'Biology', 'Biology notes cover how living things grow and'], [3, 'scientists', 'scientists to see cells used simple microscopes.']] as const
+    for (const [i, wobble] of [0, 5, 8, 12].entries()) {
+      const [line, word, text] = targets[i % 2]
+      const { x, y } = await spot(page, line, word, text)
+      await touch.down(x, y)
+      if (wobble) await touch.move(x, y + wobble)
+      await touch.up()
+      await expect.poll(() => markedWord(page), { message: `${wobble} px` }).toBe(word)
+      await page.waitForTimeout(350) // longer than a double tap
+    }
+    const { x, y } = await spot(page, 1, 'unit', 'change. Cells are the basic unit of life, and every')
+    await touch.down(x, y)
+    for (let d = 20; d <= 100; d += 20) await touch.move(x, y - d)
+    await touch.up()
+    await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(30)
+    expect(await markedWord(page)).toBe('scientists')
+  })
+
+  test('a long press that selects text does not move the position', async ({ page }) => {
+    await openNotes(page)
+    const touch = await finger(page)
+    const first = await spot(page, 0, 'Biology', 'Biology notes cover how living things grow and')
+    await page.touchscreen.tap(first.x, first.y)
+    await expect.poll(() => markedWord(page)).toBe('Biology')
+    const { x, y } = await spot(page, 3, 'scientists', 'scientists to see cells used simple microscopes.')
+    await touch.down(x, y)
+    await page.waitForTimeout(900) // the hold is what makes it a long press
+    // Headless Chromium does not select on a long press, so do that part by hand.
+    await page.evaluate(([px, py]) => getSelection()!.selectAllChildren(document.elementFromPoint(px, py)!), [x, y])
+    await touch.up()
+    // And some browsers might send a click after it anyway.
+    await page.evaluate(([clientX, clientY]) => {
+      const at = { clientX, clientY, bubbles: true, pointerType: 'touch' }
+      const el = document.elementFromPoint(clientX, clientY)!
+      el.dispatchEvent(new PointerEvent('pointerdown', at))
+      el.dispatchEvent(new PointerEvent('click', at))
+    }, [x, y])
+    expect(await page.evaluate(() => getSelection()!.toString())).toContain('scientists')
+    await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => r())))
+    expect(await markedWord(page)).toBe('Biology')
+  })
 })
 
 test('clicks beside the text take the nearest word, clicks far away do nothing', async ({ page }) => {
@@ -203,6 +303,62 @@ for (const motion of ['reduce', 'no-preference'] as const) {
   })
 }
 
+test('the line being read stays clear of an open message', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 500 })
+  await openNotes(page)
+  await open(page, fixture('locked.pdf'))
+  await expect(page.getByRole('alert')).toHaveText(COPY.locked)
+  const header = (await page.getByRole('banner').boundingBox())!
+  // Bring the line right below the message, then read it.
+  const top = (await pageBox(page, 1).boundingBox())!.y
+  const line = top + (notesLineY(1) * 351) / 612
+  await page.evaluate((d) => window.scrollBy({ top: d, behavior: 'instant' }), line - header.height - 10)
+  await layerReady(page, 1)
+  await page.mouse.click(90, header.height + 10)
+  await expect.poll(() => reading(page)).toContain('When conditions are good')
+  await expect.poll(() => page.evaluate(() => ([...CSS.highlights.get('reading-word')!][0] as Range).getBoundingClientRect().top))
+    .toBeGreaterThan(header.height + 35)
+})
+
+/** Moves the reading position the way a player does, without a click. */
+const goTo = (page: Page, s: number) =>
+  page.evaluate((n) => (window as unknown as { __goTo: (p: { s: number; w: number }) => void }).__goTo({ s: n, w: 0 }), s)
+const nextScrollEnd = (page: Page) => page.evaluateHandle(() => ({ done: new Promise((r) => window.addEventListener('scrollend', r, { once: true })) }))
+
+test("following goes on after the app's own smooth scroll", async ({ page }) => {
+  await page.goto('./?engine=fake')
+  await open(page, asFile('long.pdf', await longPdf(12)))
+  await layerReady(page, 0)
+  let end = await nextScrollEnd(page)
+  await goTo(page, 2)
+  await end.evaluate((e) => e.done.then(() => {}))
+  await expect(pageBox(page, 2)).toBeInViewport()
+  await goTo(page, 4)
+  await page.waitForFunction((y) => scrollY > y + 20, await page.evaluate(() => scrollY)) // on its way
+  await goTo(page, 6)
+  await expect.poll(() => marked(page)).toEqual(['Sheet 7 talks about cells.'])
+  await expect(pageBox(page, 6)).toBeInViewport()
+})
+
+test('following waits for 5 s after the reader scrolls', async ({ page }) => {
+  await page.clock.install()
+  await page.emulateMedia({ reducedMotion: 'reduce' }) // instant scrolling, so a wrong scroll shows at once
+  await page.goto('./?engine=fake')
+  await open(page, asFile('long.pdf', await longPdf(12)))
+  await layerReady(page, 0)
+  const end = await nextScrollEnd(page)
+  await page.mouse.move(600, 400)
+  await page.mouse.wheel(0, 300)
+  await end.evaluate((e) => e.done.then(() => {}))
+  const y = await page.evaluate(() => scrollY)
+  await goTo(page, 6)
+  await expect.poll(() => reading(page)).toBe('Sheet 7 talks about cells.')
+  expect(await page.evaluate(() => scrollY)).toBe(y)
+  await page.clock.fastForward(5100)
+  await goTo(page, 7)
+  await expect(pageBox(page, 7)).toBeInViewport()
+})
+
 test('scanned pdf shows message and still shows the page', async ({ page }) => {
   await page.goto('./?engine=fake')
   await open(page, fixture('scanned.pdf'))
@@ -291,6 +447,19 @@ test('the drop zone works by keyboard', async ({ page }) => {
   await page.keyboard.press('Enter')
   await (await chooser).setFiles(fixture('notes.pdf'))
   await expect(pageBox(page, 0)).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'notes.pdf' })).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(page.getByRole('button', { name: 'Open another' })).toBeFocused()
+})
+
+test('opening a file with the mouse shows no focus ring', async ({ page }) => {
+  const chooser = page.waitForEvent('filechooser')
+  await page.goto('./')
+  await page.getByRole('button', { name: /choose a pdf/i }).click()
+  await (await chooser).setFiles(fixture('notes.pdf'))
+  const name = page.getByRole('heading', { name: 'notes.pdf' })
+  await expect(name).toBeFocused()
+  await expect(name).toHaveCSS('outline-style', 'none')
 })
 
 test('no horizontal scroll on a phone', async ({ page }) => {

@@ -9,29 +9,53 @@ export function wordFromPoint(doc: DocText, page: RawPage, spans: HTMLElement[],
   return wordAt(doc, { page: page.index, item, offset: offsetIn(spans[item], x, y) })
 }
 
+/** Neighbouring items on one line of one column. */
+interface Run { left: number; right: number; top: number; bottom: number; height: number; items: { item: number; left: number; right: number }[] }
+
+/** Distance between two intervals, 0 when they overlap. */
+const gap = (a: number, b: number, c: number, d: number) => Math.max(c - b, a - d, 0)
+
 /**
- * Nearest by line first, then along the line, so a click past the end of a short line stays on that
- * line. Headers take part too: a click beside a skipped header belongs to it, and so does nothing.
+ * First settles on a column by plain distance, then on a line in it by height, so that a click past the
+ * end of a short line stays on that line and a click between lines stays in its column. Headers take
+ * part too: a click beside a skipped header belongs to it, and so does nothing.
  */
 function nearestItem(page: RawPage, spans: HTMLElement[], scale: number, x: number, y: number): number {
-  let best = -1
-  let bestDown = Infinity
-  let bestAcross = Infinity
-  page.items.forEach((raw, i) => {
-    if (!raw.str.trim() || !spans[i]?.isConnected) return
-    const r = spans[i].getBoundingClientRect()
-    const height = raw.h * scale || r.height
-    const across = Math.max(r.left - x, x - r.right, 0)
-    // Half of the usual space between lines belongs to each line.
-    const down = Math.max(Math.max(r.top - y, y - r.bottom, 0) - height * 0.35, 0)
-    if (down > height || across > Math.max(height * 10, page.width! * scale * 0.15)) return
-    if (down < bestDown || (down === bestDown && across < bestAcross)) {
-      best = i
-      bestDown = down
-      bestAcross = across
+  const reachable = runsOf(page, spans, scale).flatMap((run) => {
+    const across = gap(run.left, run.right, x, x)
+    // About half of the usual space between lines belongs to each line.
+    const down = Math.max(gap(run.top, run.bottom, y, y) - run.height * 0.35, 0)
+    const tooFar = down > run.height || across > Math.max(run.height * 10, page.width! * scale * 0.15)
+    return tooFar ? [] : [{ run, across, down }]
+  })
+  if (!reachable.length) return -1
+  const { run: near } = reachable.reduce((a, b) => (Math.hypot(b.across, b.down) < Math.hypot(a.across, a.down) ? b : a))
+  const { run } = reachable
+    .filter((r) => gap(near.left, near.right, r.run.left, r.run.right) === 0)
+    .reduce((a, b) => (b.down < a.down || (b.down === a.down && b.across < a.across) ? b : a))
+  return run.items.reduce((a, b) => (gap(b.left, b.right, x, x) < gap(a.left, a.right, x, x) ? b : a)).item
+}
+
+function runsOf(page: RawPage, spans: HTMLElement[], scale: number): Run[] {
+  const runs: Run[] = []
+  page.items.forEach((raw, item) => {
+    if (!raw.str.trim() || !spans[item]?.isConnected) return
+    const { left, right, top, bottom } = spans[item].getBoundingClientRect()
+    const height = raw.h * scale || bottom - top
+    const last = runs[runs.length - 1]
+    const level = last && Math.min(bottom, last.bottom) - Math.max(top, last.top) > Math.min(bottom - top, last.bottom - last.top) / 2
+    if (level && gap(last.left, last.right, left, right) < height * 1.2) {
+      last.left = Math.min(last.left, left)
+      last.right = Math.max(last.right, right)
+      last.top = Math.min(last.top, top)
+      last.bottom = Math.max(last.bottom, bottom)
+      last.height = Math.max(last.height, height)
+      last.items.push({ item, left, right })
+    } else {
+      runs.push({ left, right, top, bottom, height, items: [{ item, left, right }] })
     }
   })
-  return best
+  return runs
 }
 
 /** Character offset in a span's text at the point, or at the place in the span closest to it. */

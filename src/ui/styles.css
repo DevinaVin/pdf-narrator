@@ -245,6 +245,11 @@ button {
   white-space: nowrap;
 }
 
+/* Only takes the focus from code, as a starting point. It does nothing, so it needs no ring. */
+.top-name:focus {
+  outline: none;
+}
+
 .top .status {
   min-width: 0;
   overflow: hidden;
