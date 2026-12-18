@@ -1,7 +1,8 @@
 import { toWav } from '../audio/wav'
 import type { DocText, Position } from '../text/types'
-import type { VoiceEngine } from '../tts/types'
-import { pauseAfter, secsBefore, seekBy, textFrom } from './timeline'
+import type { BufferEngine, VoiceEngine } from '../tts/types'
+import { ClipQueue, type Clip } from './ClipQueue'
+import { secsBefore, seekBy, textFrom } from './timeline'
 
 export type PlayerState = 'playing' | 'paused' | 'loading' | 'ended'
 
@@ -18,18 +19,6 @@ const RESTART_SECS = 2
 interface Spot extends Position { offset: number }
 
 interface Seek { from: { s: number; offset: number }; delta: number }
-
-/** The sound of a sentence, or of its end from word `w` on. */
-interface Clip {
-  s: number
-  w: number
-  text: string
-  voiceId: string
-  stop: AbortController
-  done: Promise<void>
-  /** Set once the sound is there. */
-  sound?: { url: string; secs: number }
-}
 
 interface Options {
   voiceId: string
@@ -60,11 +49,9 @@ export class Player extends EventTarget {
   /** Belongs to what the player is doing right now. Every new intent aborts the one before it. */
   #intent = new AbortController()
   #life = new AbortController()
-  #clips = new Map<string, Clip>()
+  #clips: ClipQueue
   /** The clip in the sound element, if it is the one for `#spot`. */
   #loaded: Clip | null = null
-  /** Lengths of whole sentences in this voice, with their pause. */
-  #durations = new Map<number, number>()
   /** Skips made since sound was last heard, which add up. */
   #seek: Seek | null = null
   /** When the device's voice started this sentence, and at what speed. */
@@ -78,6 +65,8 @@ export class Player extends EventTarget {
     this.#doc = doc
     this.#engine = engine
     this.#voiceId = voiceId
+    this.#clips = new ClipQueue(doc)
+    this.#tellClips()
     this.#rate = rate
     const first = start ?? { s: this.#spoken(0, 1) ?? 0, w: -1 }
     this.#spot = { ...first, offset: secsBefore(doc, first) }
@@ -107,7 +96,10 @@ export class Player extends EventTarget {
       const first = this.#spoken(0, 1)
       if (first !== null) this.#play({ s: first, w: -1, offset: 0 })
     } else if (this.#loaded) {
-      this.#sound(this.#newIntent(), null)
+      const signal = this.#newIntent()
+      this.#setState('loading') // until the browser plays, so that pausing again at once works
+      this.#sound(signal, null)
+      this.#lookAhead()
     } else {
       this.#play(this.#spot)
     }
@@ -118,7 +110,7 @@ export class Player extends EventTarget {
     if (this.#dead) return
     const from = this.#seek?.from ?? { s: this.#spot.s, offset: this.#now() }
     const delta = (this.#seek?.delta ?? 0) + deltaSecs
-    const durations = new Map(this.#durations)
+    const durations = new Map(this.#clips.durations)
     const base = secsBefore(this.#doc, this.#spot)
     const loaded = this.#loaded
     if (loaded) durations.set(loaded.s, base + loaded.sound!.secs)
@@ -128,6 +120,7 @@ export class Player extends EventTarget {
 
     if (delta > 0 && to.s === this.#doc.sentences.length - 1 && to.offset >= (durations.get(to.s) ?? Infinity)) return this.#finish()
     if (loaded && to.s === loaded.s && to.offset >= base) {
+      if (this.#seek) this.#seek.delta = delta
       this.#audio.currentTime = to.offset - base
       this.#spot.offset = to.offset
       return
@@ -136,7 +129,7 @@ export class Player extends EventTarget {
     if (delta > 0 && to.s === from.s && to.offset <= from.offset) to.s++
     const s = this.#spoken(to.s, Math.sign(delta) || 1)
     if (s === null && delta > 0) return this.#finish()
-    const known = s === to.s && this.#durations.has(s)
+    const known = s === to.s && this.#clips.durations.has(s)
     this.#move({ s: s ?? this.#spoken(0, 1) ?? 0, w: -1, offset: known ? to.offset : 0 }, { from, delta })
   }
 
@@ -162,8 +155,7 @@ export class Player extends EventTarget {
     if (this.#dead || (id === this.#voiceId && engine === this.#engine)) return
     this.#voiceId = id
     this.#engine = engine
-    this.#durations.clear() // another voice takes another time
-    for (const clip of this.#clips.values()) if (clip !== this.#loaded) this.#drop(clip)
+    this.#tellClips()
     if (!this.#loaded && !this.#live) this.#spot.offset = secsBefore(this.#doc, this.#spot)
     if (this.#state === 'loading') this.#play(this.#spot)
     else if (this.#state === 'playing') this.#lookAhead()
@@ -175,11 +167,16 @@ export class Player extends EventTarget {
     this.#halt()
     this.#life.abort()
     this.#loaded = null
-    for (const clip of this.#clips.values()) this.#drop(clip)
+    this.#clips.clear()
     this.#audio.removeAttribute('src')
     this.#audio.load()
     URL.revokeObjectURL(this.#silence)
     this.#setState('paused')
+  }
+
+  #tellClips() {
+    const { kind } = this.#engine
+    this.#clips.setVoice(kind === 'buffer' ? { engine: this.#engine as BufferEngine, id: this.#voiceId } : null, this.#loaded)
   }
 
   get #dead() {
@@ -218,9 +215,10 @@ export class Player extends EventTarget {
     return this.#intent.signal
   }
 
-  /** Silence, with nothing left that could start sound by itself. */
+  /** Silence, with nothing left that could start sound by itself or keep the voice busy for long. */
   #halt() {
     this.#newIntent()
+    this.#clips.hold()
     this.#audio.pause()
   }
 
@@ -230,7 +228,7 @@ export class Player extends EventTarget {
     this.#seek = null
     this.#loaded = null
     if (this.#spot.s !== s) this.#emit('position', { s, w: -1 })
-    this.#spot = { s, w: -1, offset: this.#durations.get(s) ?? secsBefore(this.#doc, { s, w: this.#doc.sentences[s].words.length }) }
+    this.#spot = { s, w: -1, offset: this.#clips.durations.get(s) ?? secsBefore(this.#doc, { s, w: this.#doc.sentences[s].words.length }) }
     this.#setState('ended')
   }
 
@@ -256,7 +254,7 @@ export class Player extends EventTarget {
     if (this.#state !== 'playing' && this.#engine.kind === 'buffer') this.#engine.ready().catch(() => {})
     if (this.#engine.kind === 'live') return this.#speak(this.#engine, spot, signal)
 
-    const clip = this.#clip(spot, true)
+    const clip = this.#clips.now(spot)
     if (clip !== this.#loaded) this.#loaded = null
     if (clip.sound) {
       if (this.#state !== 'playing') this.#setState('loading')
@@ -355,52 +353,12 @@ export class Player extends EventTarget {
     this.#audio.play().then(() => (this.#unlocked = true), () => {})
   }
 
-  /** The clip for a position, made now if it is not there. An urgent one goes before all others that wait. */
-  #clip(p: Position, urgent = false): Clip {
-    const text = textFrom(this.#doc, p)
-    const w = p.w > 0 && secsBefore(this.#doc, p) > 0 ? p.w : -1 // a click on the first word gets the whole sentence
-    const voiceId = this.#voiceId
-    const key = `${voiceId} ${p.s}:${w}`
-    const ready = this.#clips.get(key)
-    if (ready) return ready
-    if (urgent) for (const clip of this.#clips.values()) if (!clip.sound) this.#drop(clip)
-
-    const clip: Clip = { s: p.s, w, text, voiceId, stop: new AbortController(), done: Promise.resolve() }
-    const engine = this.#engine as Extract<VoiceEngine, { kind: 'buffer' }>
-    clip.done = engine.synthesize(text, voiceId, clip.stop.signal).then(
-      ({ samples, sampleRate }) => {
-        if (clip.stop.signal.aborted) return
-        const all = new Float32Array(samples.length + Math.round(pauseAfter(this.#doc.sentences[p.s]) * sampleRate))
-        all.set(samples)
-        const secs = all.length / sampleRate
-        clip.sound = { url: URL.createObjectURL(toWav({ samples: all, sampleRate })), secs }
-        if (w < 0) this.#durations.set(p.s, secs)
-      },
-      (e) => {
-        if (this.#clips.get(key) === clip) this.#clips.delete(key) // so that it is tried again when its turn comes
-        throw e
-      },
-    )
-    clip.done.catch(() => {})
-    this.#clips.set(key, clip)
-    return clip
-  }
-
   /** Makes the next sentences, and lets go of those far from here. */
   #lookAhead() {
     const ahead: number[] = []
     for (let s = this.#spoken(this.#spot.s + 1, 1); s !== null && ahead.length < LOOKAHEAD; s = this.#spoken(s + 1, 1)) ahead.push(s)
     const end = ahead.at(-1) ?? this.#spot.s
-    for (const clip of this.#clips.values()) {
-      if (clip !== this.#loaded && (clip.s < this.#spot.s - KEEP_BEHIND || clip.s > end)) this.#drop(clip)
-    }
-    if (this.#engine.kind === 'buffer') for (const s of ahead) this.#clip({ s, w: -1 })
-  }
-
-  #drop(clip: Clip) {
-    clip.stop.abort()
-    if (clip.sound) URL.revokeObjectURL(clip.sound.url)
-    for (const [key, c] of this.#clips) if (c === clip) this.#clips.delete(key)
+    this.#clips.ahead(ahead, (clip) => clip === this.#loaded || (clip.s >= this.#spot.s - KEEP_BEHIND && clip.s <= end))
   }
 
   #applyRate() {
@@ -419,8 +377,10 @@ export class Player extends EventTarget {
     })
     on('play', () => {
       if (audio.paused) return
-      if (this.#state === 'paused' && this.#loaded) this.#setState('playing')
-      else if (this.#state === 'paused' || this.#state === 'ended') {
+      if (this.#state === 'paused' && this.#loaded) {
+        this.#setState('playing')
+        this.#lookAhead()
+      } else if (this.#state === 'paused' || this.#state === 'ended') {
         audio.pause()
         this.resume()
       }

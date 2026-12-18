@@ -212,6 +212,40 @@ test('keys drive the player, except inside controls or with a modifier', async (
   await expect(button(page, /^Voice/)).toBeFocused()
 })
 
+test('Space still plays and pauses after the speed slider was used', async ({ page }) => {
+  await openNotes(page)
+  const slider = page.getByRole('slider', { name: 'Speed' })
+  await slider.click() // the mouse leaves the focus there
+  await slider.press('ArrowRight')
+  const value = await slider.inputValue()
+  await expect(slider).toBeFocused()
+  const y = await page.evaluate(() => scrollY)
+  await page.keyboard.press('Space')
+  await expect(button(page, 'Pause')).toBeVisible()
+  await expect(page.getByText('Reading', { exact: true })).toBeAttached()
+  await page.keyboard.press('Space')
+  await expect(button(page, 'Play')).toBeVisible()
+  await page.keyboard.press('ArrowRight')
+  expect(await slider.inputValue()).not.toBe(value)
+  expect(await reading(page)).toBe(FIRST[0])
+  expect(await page.evaluate(() => scrollY)).toBe(y)
+})
+
+test('opening a file silences a voice preview at once', async ({ page }) => {
+  await openNotes(page)
+  await button(page, /^Voice/).click()
+  await button(page, /^Preview Emma/).click()
+  await expect.poll(() => sounding(page)).toBe(1)
+  await page.evaluate(() => {
+    File.prototype.arrayBuffer = () => new Promise(() => {}) // stays in the state of opening
+    const dt = new DataTransfer()
+    dt.items.add(new File(['x'], 'next.pdf', { type: 'application/pdf' }))
+    document.body.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }))
+  })
+  await expect(page.getByText('Opening next.pdf')).toBeVisible()
+  expect(await sounding(page)).toBe(0)
+})
+
 test('a preview pauses the reading at its place, one at a time', async ({ page }) => {
   await openNotes(page)
   await play(page)
@@ -346,6 +380,80 @@ test.describe('with device voices', () => {
     await expect(page.getByRole('dialog')).toBeVisible()
     expect(await markedWord(page)).toBe('cover')
   })
+
+  /** The model is already on the device, run by a worker that does what the test says. */
+  async function savedModel(page: Page) {
+    await page.addInitScript(() => {
+      const w = window as unknown as { __loaded: () => void; __loads: number; __workMs: number }
+      w.__loads = 0
+      w.__workMs = 0
+      const file = () => new Response('x', { headers: { 'content-length': '1' } })
+      Object.defineProperty(window, 'caches', { value: { has: async () => true, open: async () => ({ match: async () => file() }) } })
+      const Original = window.Worker
+      window.Worker = function (url: string | URL, options?: WorkerOptions) {
+        if (!String(url).includes('kokoro')) return new Original(url, options)
+        w.__loads++
+        const worker = {
+          terminate() {},
+          onmessage: (_: { data: unknown }) => {},
+          postMessage(m: { type: string }) {
+            if (m.type === 'load') w.__loaded = () => worker.onmessage({ data: { type: 'ready', voiceIds: ['af_heart'] } })
+            // A tenth of a second of speech, which takes __workMs to make.
+            if (m.type === 'speak') setTimeout(() => worker.onmessage({ data: { type: 'clip', samples: new Float32Array(2400), sampleRate: 24000 } }), w.__workMs)
+          },
+        }
+        return worker
+      } as unknown as typeof Worker
+    })
+  }
+  const finishLoading = (page: Page) => page.evaluate(() => (window as unknown as { __loaded: () => void }).__loaded())
+  const loads = (page: Page) => page.evaluate(() => (window as unknown as { __loads: number }).__loads)
+
+  test('play pressed while the saved natural voice loads is kept, unless it is taken back', async ({ page }) => {
+    await savedModel(page)
+    await setup(page, [])
+    await expect(page.getByText('Getting the natural voices ready.')).toBeVisible({ timeout: 8000 })
+    await clickWord(page, 0, 0, 'Biology notes cover how living things grow and', 'cover')
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await button(page, 'Pause').click()
+    await expect(button(page, 'Play')).toBeVisible()
+    await play(page)
+    await finishLoading(page)
+    await expect.poll(() => sounding(page)).toBeGreaterThan(0)
+    await expect(button(page, 'Pause')).toBeVisible()
+  })
+
+  test('a press that was taken back starts nothing', async ({ page }) => {
+    await savedModel(page)
+    await setup(page, [])
+    await expect(page.getByText('Getting the natural voices ready.')).toBeVisible({ timeout: 8000 })
+    await play(page)
+    await button(page, 'Pause').click()
+    await finishLoading(page)
+    await expect(page.locator('.voice-button')).toContainText('Heart')
+    await expect(button(page, 'Play')).toBeVisible()
+    expect(await sounding(page)).toBe(0)
+  })
+
+  for (const voices of [['Samantha'], []]) {
+    test(`slow natural voices are ${voices.length ? 'left out, and can be tried again' : 'used for want of another, with the same notice'}`, async ({ page }) => {
+      await savedModel(page)
+      await setup(page, voices)
+      const slow = page.getByText('Natural voices are slow on this device. Best results: make the MP3 on a faster computer.')
+      await page.evaluate(() => ((window as unknown as { __workMs: number }).__workMs = 120))
+      await finishLoading(page)
+      await expect(slow).toBeVisible({ timeout: 8000 })
+      await expect(page.locator('.voice-button')).toContainText(voices[0] ?? 'Heart')
+      await expect(button(page, 'Try again')).toHaveCount(voices.length)
+      if (!voices.length) return
+      await page.evaluate(() => ((window as unknown as { __workMs: number }).__workMs = 0))
+      await button(page, 'Try again').click()
+      await expect.poll(() => loads(page)).toBe(2)
+      await finishLoading(page)
+      await expect(page.locator('.voice-button')).toContainText('Heart')
+      await expect(slow).toHaveCount(0)
+    })
+  }
 
   test('an online voice is used only when picked, and says what it does', async ({ page }) => {
     await setup(page, ['Microsoft Aria Online (Natural)'])

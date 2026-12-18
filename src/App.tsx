@@ -44,6 +44,7 @@ export function App() {
     latest.current.load.abort() // a newer file replaces one that is still opening
     const { id, load: { signal } } = (latest.current = { id: latest.current.id + 1, load: new AbortController() })
     pause()
+    setPicking(false) // and with it a voice preview
     setLoading(file.name)
     setError(null)
     try {
@@ -53,7 +54,6 @@ export function App() {
         return
       }
       setOpened({ ...result, id, name: file.name })
-      setPicking(false)
       setLoading(null)
       if (!result.text.sentences.length) setError(NO_TEXT)
     } catch (e) {

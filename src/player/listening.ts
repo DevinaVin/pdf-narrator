@@ -12,6 +12,8 @@ export interface Settings {
   /** Null until a device voice is picked on purpose. */
   deviceId: string | null
   rate: number
+  /** Natural voices were measured to be too slow here, which spares loading them on the next visit just to find out again. */
+  slow: boolean
 }
 
 export interface ListeningState {
@@ -24,6 +26,8 @@ export interface ListeningState {
   /** True while the browser may still be collecting its voices. */
   searching: boolean
   natural: 'checking' | 'unsupported' | 'available' | 'downloading' | 'starting' | 'ready' | 'slow' | 'failed'
+  /** Natural voices are slow here. With `natural: 'ready'` they are used all the same, for want of another voice. */
+  slow: boolean
   /** Of the download, from 0 to 1. */
   progress: number
   /** Why getting the natural voices failed. */
@@ -39,10 +43,13 @@ export interface Sources {
   speedFactor(engine: BufferEngine, voiceId: string): Promise<number>
 }
 
+/** One measurement can be spoiled by something else the computer is doing. */
+const SPEED_CHECKS = 3
+
 /** Holds the voice and speed to read with, and gets the natural voices. One for the whole visit, shared by all documents. */
 export class Listening {
   state: ListeningState = {
-    voiceId: null, rate: 1, deviceVoices: [], naturalVoices: [], searching: true, natural: 'checking', progress: 0, problem: null,
+    voiceId: null, rate: 1, deviceVoices: [], naturalVoices: [], searching: true, natural: 'checking', slow: false, progress: 0, problem: null,
   }
   #settings: Settings
   #sources: Sources
@@ -52,7 +59,7 @@ export class Listening {
 
   constructor(sources: Sources, settings: Partial<Settings> = {}) {
     this.#sources = sources
-    this.#settings = { prefer: 'natural', naturalId: KOKORO_VOICES[0].id, deviceId: null, rate: 1, ...settings }
+    this.#settings = { prefer: 'natural', naturalId: KOKORO_VOICES[0].id, deviceId: null, rate: 1, slow: false, ...settings }
     this.state.rate = this.#settings.rate
   }
 
@@ -101,6 +108,14 @@ export class Listening {
     void this.#getNatural('downloading')
   }
 
+  /** Loads and measures them again, after they were slow. */
+  async retryNatural() {
+    this.#settings.prefer = 'natural'
+    this.#update({ natural: 'starting' })
+    if (await this.#sources.naturalCached()) return this.#getNatural('starting')
+    this.#update({ natural: 'available' }) // gone meanwhile: the download button says how large it is
+  }
+
   cancelDownload() {
     this.#attempt++
     this.#sources.natural.dispose()
@@ -110,8 +125,9 @@ export class Listening {
   async #checkNatural() {
     const { naturalSupported, naturalCached } = this.#sources
     if (!(await naturalSupported())) return this.#update({ natural: 'unsupported' })
-    if (await naturalCached()) return this.#getNatural('starting')
-    this.#update({ natural: 'available' })
+    if (!(await naturalCached())) return this.#update({ natural: 'available' })
+    if (this.#settings.slow && (await this.#hasDeviceVoice())) return this.#update({ natural: 'slow', slow: true })
+    return this.#getNatural('starting')
   }
 
   async #getNatural(natural: 'downloading' | 'starting') {
@@ -122,14 +138,31 @@ export class Listening {
       await engine.ready()
       if (attempt !== this.#attempt) return
       this.#update({ natural: 'starting' })
-      const factor = await speedFactor(engine, this.#settings.naturalId)
+      let slow = true
+      for (let i = 0; slow && i < SPEED_CHECKS; i++) {
+        slow = (await speedFactor(engine, this.#settings.naturalId)) > LIVE_OK_FACTOR
+        if (attempt !== this.#attempt) return
+      }
+      const useless = slow && (await this.#hasDeviceVoice())
       if (attempt !== this.#attempt) return
-      if (factor <= LIVE_OK_FACTOR || !this.state.deviceVoices.length) return this.#update({ natural: 'ready', naturalVoices: engine.voices() })
-      this.#update({ natural: 'slow' })
+      this.#settings.slow = slow
+      if (!useless) return this.#update({ natural: 'ready', slow, naturalVoices: engine.voices() })
+      this.#update({ natural: 'slow', slow })
       engine.dispose()
     } catch (e) {
       if (attempt === this.#attempt) this.#update({ natural: 'failed', problem: downloadProblem(e as Error) })
     }
+  }
+
+  /** Whether there is a voice to read with instead, once the browser has had time to find them. */
+  async #hasDeviceVoice() {
+    await this.#sources.system.ready()
+    return !!this.#deviceVoice(this.#sources.system.voices())
+  }
+
+  /** The chosen one, or the best that keeps the text on this device. */
+  #deviceVoice(voices: Voice[]) {
+    return (voices.find((v) => v.id === this.#settings.deviceId) ?? voices.find((v) => !v.online))?.id
   }
 
   #update(change: Partial<ListeningState>) {
@@ -139,9 +172,9 @@ export class Listening {
   }
 
   #voiceFor({ naturalVoices, deviceVoices }: ListeningState): string | null {
-    const { prefer, naturalId, deviceId } = this.#settings
+    const { prefer, naturalId } = this.#settings
     const natural = (naturalVoices.find((v) => v.id === naturalId) ?? naturalVoices[0])?.id
-    const device = (deviceVoices.find((v) => v.id === deviceId) ?? deviceVoices.find((v) => !v.online))?.id
+    const device = this.#deviceVoice(deviceVoices)
     return (prefer === 'natural' ? (natural ?? device) : (device ?? natural)) ?? null
   }
 }

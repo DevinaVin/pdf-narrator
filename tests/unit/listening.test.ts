@@ -10,7 +10,7 @@ const settle = async () => {
   for (let i = 0; i < 20; i++) await Promise.resolve()
 }
 
-function setup({ voices = [device('sam'), device('dan')], supported = true, cached = false, factor = 0.1 as number | Error, settings = {} as Partial<Settings> } = {}) {
+function setup({ voices = [device('sam'), device('dan')], supported = true, cached = false, factor = 0.1 as number | number[] | Error, settings = {} as Partial<Settings> } = {}) {
   const listeners: ((f: number) => void)[] = []
   let load = { resolve: () => {}, reject: (_: Error) => {} }
   let changed = () => {}
@@ -29,15 +29,19 @@ function setup({ voices = [device('sam'), device('dan')], supported = true, cach
     speak: vi.fn(),
     onVoicesChanged: (cb: () => void) => ((changed = cb), () => {}),
   }
+  const speedFactor = vi.fn(async () => {
+    if (factor instanceof Error) throw factor
+    return Array.isArray(factor) ? factor.shift()! : factor
+  })
   const listening = new Listening({
     system, natural,
     naturalSupported: async () => supported,
     naturalCached: async () => cached,
-    speedFactor: async () => { if (factor instanceof Error) throw factor; return factor },
+    speedFactor,
   }, settings)
   listening.start()
   return {
-    listening, natural, system,
+    listening, natural, system, speedFactor,
     now: () => listening.state,
     progress: (f: number) => listeners.forEach((cb) => cb(f)),
     done: async () => { load.resolve(); await settle() },
@@ -97,7 +101,7 @@ describe('at the start', () => {
     expect(t.now()).toMatchObject({ voiceId: 'dan', rate: 1.4 })
     await t.done()
     expect(t.now().voiceId).toBe('bm_george')
-    expect(t.listening.settings).toEqual({ prefer: 'natural', naturalId: 'bm_george', deviceId: 'dan', rate: 1.4 })
+    expect(t.listening.settings).toEqual({ prefer: 'natural', naturalId: 'bm_george', deviceId: 'dan', rate: 1.4, slow: false })
   })
 })
 
@@ -169,15 +173,69 @@ describe('getting natural voices', () => {
     t.listening.download()
     await t.done()
     expect(t.now()).toMatchObject({ natural: 'slow', voiceId: 'sam', naturalVoices: [] })
+    expect(t.listening.settings.slow).toBe(true)
     expect(t.natural.dispose).toHaveBeenCalled()
   })
 
-  it('still uses slow ones when there is nothing else', async () => {
+  it('measures up to three times before it calls them slow', async () => {
+    const t = setup({ factor: [0.9, 0.8, 0.3] })
+    await settle()
+    t.listening.download()
+    await t.done()
+    expect(t.now()).toMatchObject({ natural: 'ready', slow: false, voiceId: 'af_heart' })
+    expect(t.speedFactor).toHaveBeenCalledTimes(3)
+
+    const quick = setup()
+    await settle()
+    quick.listening.download()
+    await quick.done()
+    expect(quick.speedFactor).toHaveBeenCalledTimes(1)
+  })
+
+  it('can try slow ones again', async () => {
+    const t = setup({ cached: true, factor: [0.9, 0.9, 0.9, 0.2] })
+    await settle()
+    await t.done()
+    expect(t.now()).toMatchObject({ natural: 'slow', slow: true, voiceId: 'sam' })
+    t.listening.retryNatural()
+    await settle()
+    expect(t.now().natural).toBe('starting')
+    await t.done()
+    expect(t.now()).toMatchObject({ natural: 'ready', slow: false, voiceId: 'af_heart' })
+    expect(t.listening.settings.slow).toBe(false)
+
+    const gone = setup({ factor: 0.9 })
+    await settle()
+    gone.listening.download()
+    await gone.done()
+    await gone.listening.retryNatural()
+    expect(gone.now().natural).toBe('available')
+    expect(gone.natural.ready).toHaveBeenCalledTimes(1)
+  })
+
+  it('remembers that they are slow instead of loading them to find out again', async () => {
+    const t = setup({ cached: true, settings: { slow: true } })
+    await settle()
+    expect(t.now()).toMatchObject({ natural: 'slow', slow: true, voiceId: 'sam' })
+    expect(t.natural.ready).not.toHaveBeenCalled()
+    const gone = setup({ cached: false, settings: { slow: true } })
+    await settle()
+    expect(gone.now().natural).toBe('available') // the button names the size of the download
+    const alone = setup({ cached: true, settings: { slow: true }, voices: [] })
+    await settle()
+    expect(alone.natural.ready).toHaveBeenCalled()
+  })
+
+  it('still uses slow ones when there is nothing else, and says that they are', async () => {
     const t = setup({ factor: 0.9, voices: [] })
     await settle()
     t.listening.download()
     await t.done()
-    expect(t.now()).toMatchObject({ natural: 'ready', voiceId: 'af_heart' })
+    expect(t.now()).toMatchObject({ natural: 'ready', slow: true, voiceId: 'af_heart' })
+    const online = setup({ factor: 0.9, cached: true, voices: [device('aria', true)] }) // which needs the reader's word
+    await settle()
+    await online.done()
+    expect(online.now()).toMatchObject({ natural: 'ready', slow: true, voiceId: 'af_heart' })
   })
 
   it('reports a speed check that fails', async () => {

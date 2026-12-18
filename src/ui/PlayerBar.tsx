@@ -3,7 +3,7 @@ import type { Listening, ListeningState } from '../player/listening'
 import type { Player, PlayerState } from '../player/Player'
 import { MODEL_MB } from '../tts/kokoroModel'
 import { ChevronIcon, NextIcon, PauseIcon, PlayIcon, PreviousIcon, TenIcon } from './icons'
-import { GetVoicesButton, SLOW, VoicePicker } from './VoicePicker'
+import { GetVoicesButton, RetryNaturalButton, SLOW, VoicePicker } from './VoicePicker'
 
 interface Props {
   /** Null while there is no voice to read with. */
@@ -111,7 +111,7 @@ function BarMessage({ text, alert, children }: { text: string; alert?: boolean; 
 
 /** What the reader should know about voices, whether the picker is open or not. */
 function VoiceMessage({ listening, voices, onChoose }: { listening: Listening; voices: ListeningState; onChoose: () => void }) {
-  const { natural, progress, problem, voiceId, searching, deviceVoices } = voices
+  const { natural, slow, progress, problem, voiceId, searching, deviceVoices } = voices
   const [dismissed, setDismissed] = useState<string | null>(null)
   useEffect(() => setDismissed(null), [natural])
   const dismiss = <button type="button" className="quiet-button" onClick={() => setDismissed(natural)}>Dismiss</button>
@@ -136,7 +136,14 @@ function VoiceMessage({ listening, voices, onChoose }: { listening: Listening; v
       </BarMessage>
     )
   }
-  if (natural === 'slow' && dismissed !== natural) return <BarMessage text={SLOW}>{dismiss}</BarMessage>
+  if (slow && (natural === 'slow' || natural === 'ready') && dismissed !== natural) {
+    return (
+      <BarMessage text={SLOW}>
+        {natural === 'slow' && <RetryNaturalButton listening={listening} />}
+        {dismiss}
+      </BarMessage>
+    )
+  }
   if (voiceId !== null || searching || natural === 'checking') return null
   if (natural === 'starting') return <BarMessage text="Getting the natural voices ready." />
   if (deviceVoices.length) {
@@ -166,7 +173,9 @@ function useShortcuts(actions: Record<string, () => void>) {
     const onKey = (e: KeyboardEvent) => {
       const action = latest.current[e.key]
       if (!action || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return
-      if ((e.target as Element | null)?.closest?.('input, select, textarea, [contenteditable], .picker')) return
+      const onSlider = (e.target as Element | null)?.matches?.('input[type=range]')
+      // A slider moves with the arrow keys, but Space does nothing there.
+      if (!(onSlider && e.key === ' ') && (e.target as Element | null)?.closest?.('input, select, textarea, [contenteditable], .picker')) return
       // Space presses a button, but the arrow keys do nothing there.
       if (e.key === ' ' && (e.target as Element).closest?.('button, a, summary')) return
       e.preventDefault() // Space would scroll the page

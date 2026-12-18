@@ -5,7 +5,7 @@ import type { BufferEngine, Clip, LiveEngine } from '../../src/tts/types'
 import type { DocText } from '../../src/text/types'
 import { docOf } from './helpers'
 
-/** An audio element whose clock the test moves by hand. */
+/** An audio element whose clock the test moves by hand. Like a browser, it reports play and pause a moment later. */
 class StubAudio extends EventTarget {
   static last: StubAudio
   static refuse = false
@@ -13,6 +13,8 @@ class StubAudio extends EventTarget {
   #time = 0
   paused = true
   ended = false
+  error: unknown = null
+  seekable = true
   playbackRate = 1
   defaultPlaybackRate = 1
   preservesPitch = false
@@ -31,6 +33,7 @@ class StubAudio extends EventTarget {
   }
   get currentTime() { return this.#time }
   set currentTime(t: number) {
+    if (!this.seekable) return
     this.#time = t
     this.ended = false
   }
@@ -40,13 +43,16 @@ class StubAudio extends EventTarget {
     if (StubAudio.refuse) return Promise.reject(new DOMException('no gesture', 'NotAllowedError'))
     this.plays.push(this.#src)
     this.paused = false
-    this.dispatchEvent(new Event('play'))
+    this.#later('play')
     return Promise.resolve()
   }
   pause() {
     if (this.paused) return
     this.paused = true
-    this.dispatchEvent(new Event('pause'))
+    this.#later('pause')
+  }
+  #later(type: string) {
+    queueMicrotask(() => this.dispatchEvent(new Event(type)))
   }
   finish() {
     this.paused = this.ended = true
@@ -76,6 +82,37 @@ function stubEngine({ auto = true, secs = (text: string) => text.length * 0.1 } 
       }),
   }
   return Object.assign(engine satisfies BufferEngine, { calls })
+}
+
+/** Works on one request at a time, like the real worker: what it has begun it finishes, even when nobody wants it any more. */
+function serialEngine() {
+  const begun: string[] = []
+  const waiting: { text: string; finish(): void }[] = []
+  let busy: (typeof waiting)[number] | undefined
+  const next = () => {
+    busy = waiting.shift()
+    if (busy) begun.push(busy.text)
+  }
+  const engine: BufferEngine = {
+    kind: 'buffer', voices: () => [], ready: async () => {}, onProgress: () => {},
+    synthesize: (text, _, signal) =>
+      new Promise<Clip>((resolve, reject) => {
+        const job = { text, finish: () => resolve({ samples: new Float32Array(500), sampleRate: 100 }) }
+        signal.addEventListener('abort', () => {
+          if (waiting.includes(job)) waiting.splice(waiting.indexOf(job), 1)
+          reject(new DOMException('Stopped', 'AbortError'))
+        })
+        waiting.push(job)
+        if (!busy) next()
+      }),
+  }
+  const step = async () => {
+    busy?.finish()
+    await settle() // the page may ask for more before the worker looks at its queue
+    next()
+    await settle()
+  }
+  return Object.assign(engine, { begun, step })
 }
 
 function stubLive() {
@@ -254,6 +291,23 @@ describe('pausing', () => {
     expect(log.spoken).toHaveLength(1)
   })
 
+  it('can be paused again in the same moment', async () => {
+    const { player, log, audio } = setup()
+    player.resume()
+    await settle()
+    player.pause()
+    await settle()
+    log.states.length = 0
+    player.resume()
+    player.pause()
+    expect(audio.paused).toBe(true)
+    await settle()
+    expect(log.states).toEqual(['loading', 'paused']) // never 'playing', although the browser said yes to play()
+    player.resume()
+    await settle()
+    expect(log.states.at(-1)).toBe('playing')
+  })
+
   it('stays silent when paused before the clip was ready', async () => {
     const engine = stubEngine({ auto: false })
     const { player, log } = setup(engine)
@@ -274,8 +328,10 @@ describe('pausing', () => {
     player.resume()
     await settle()
     audio.pause() // headphones unplugged
+    await settle()
     expect(log.states.at(-1)).toBe('paused')
     void audio.play()
+    await settle()
     expect(log.states.at(-1)).toBe('playing')
   })
 })
@@ -349,6 +405,32 @@ describe('moving', () => {
     await settle()
     expect(log.spoken).toEqual([TEN.sentences[4].words[0].spoken]) // 30 s at about 6.5 s a sentence
     expect(audio.paused).toBe(false)
+  })
+
+  it('adds up every one of several skips in one moment, also inside one long sentence', async () => {
+    const doc = docOf('One.', 'a'.repeat(900) + '.', 'End.')
+    const { player, log, audio } = setup(stubEngine({ secs: (t) => (t.length > 10 ? 60 : 4.75) }), doc)
+    player.resume()
+    await settle()
+    for (let i = 0; i < 3; i++) player.skip(10)
+    await settle()
+    expect([log.at.at(-1), audio.currentTime]).toEqual(['1:-1', 25])
+    for (let i = 0; i < 3; i++) player.skip(10)
+    expect(audio.currentTime).toBe(55)
+  })
+
+  it('sets the place again for a browser that ignores it before it knows the sound', async () => {
+    const { player, audio } = ten()
+    player.resume()
+    await settle()
+    audio.currentTime = 9
+    audio.seekable = false
+    player.skip(10)
+    await settle()
+    expect(audio.currentTime).toBe(0)
+    audio.seekable = true
+    audio.dispatchEvent(new Event('loadedmetadata'))
+    expect(audio.currentTime).toBeCloseTo(8.75)
   })
 
   it('never plays a clip that arrives after the reader moved on', async () => {
@@ -445,7 +527,65 @@ describe('moving', () => {
   })
 })
 
+describe('the order of work', () => {
+  const said = (s: number) => DOC.sentences[s].words.map((w) => w.spoken).join(' ')
+
+  it('makes the target of quick skips next, though it was already waiting as look-ahead', async () => {
+    const engine = serialEngine()
+    const { player, log } = setup(engine)
+    player.resume()
+    for (let i = 0; i < 3; i++) player.nextSentence()
+    await engine.step()
+    expect(engine.begun).toEqual([said(0), said(3)])
+    await engine.step()
+    expect(log.spoken).toEqual([said(3)])
+  })
+
+  it('keeps a target that is already being made', async () => {
+    const engine = serialEngine()
+    const { player, log } = setup(engine)
+    player.resume()
+    await engine.step() // now it makes the second sentence
+    player.nextSentence()
+    await engine.step()
+    expect(engine.begun.slice(0, 2)).toEqual([said(0), said(1)])
+    expect(log.spoken).toEqual([said(0), said(1)])
+  })
+
+  it('lets a preview go before the look-ahead, and takes that up again on resume', async () => {
+    const engine = serialEngine()
+    const { player } = setup(engine)
+    player.resume()
+    await engine.step()
+    player.pause()
+    const preview = setup(engine, docOf('Sample.'))
+    preview.player.resume()
+    await engine.step()
+    expect(engine.begun).toEqual([said(0), said(1), 'Sample.'])
+    await engine.step()
+    expect(preview.log.spoken).toEqual(['Sample.'])
+    preview.player.destroy()
+    player.resume()
+    await engine.step()
+    expect(engine.begun.slice(3)).toEqual([said(2), said(3)])
+  })
+})
+
 describe('changing speed and voice', () => {
+  it('forgets how long sentences took in the voice before', async () => {
+    const doc = docOf('a'.repeat(100) + '.', 'b'.repeat(100) + '.', 'End.')
+    const { player, log, audio } = setup(stubEngine({ secs: () => 10 }), doc)
+    player.resume()
+    await settle()
+    audio.currentTime = 5
+    const slow = stubEngine({ auto: false })
+    player.setVoice('two', slow)
+    player.skip(10)
+    slow.calls.at(-1)!.give(20)
+    await settle()
+    expect([log.at.at(-1), audio.currentTime]).toEqual(['1:-1', 0])
+  })
+
   it('changes the speed of the clip that is playing, and of the next', async () => {
     const { player, log, audio } = setup()
     player.resume()
@@ -611,15 +751,24 @@ describe('trouble', () => {
     const engine = stubEngine({ auto: false })
     const { player, log, audio } = setup(engine)
     player.resume()
-    const [first, second] = engine.calls
-    first.give()
-    second.fail('hiccup')
+    engine.calls[0].give()
+    await settle()
+    engine.calls[1].fail('hiccup')
     await settle()
     expect(log.errors).toEqual([])
     audio.finish()
     engine.calls.filter((c) => c.text === 'It grows.').at(-1)!.give()
     await settle()
     expect(log.spoken).toEqual(['The cell divides fast.', 'It grows.'])
+  })
+
+  it('stops when the browser gives up on a sound in the middle', async () => {
+    const { player, log, audio } = setup()
+    player.resume()
+    await settle()
+    audio.error = { code: 3 }
+    audio.dispatchEvent(new Event('error'))
+    expect([log.states.at(-1), log.errors]).toEqual(['paused', ['The sound could not be played']])
   })
 
   it('stops at the sentence a device voice fails on', async () => {

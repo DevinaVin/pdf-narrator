@@ -8,14 +8,17 @@ import { voiceProblem } from './problems'
 interface Doc { text: DocText; name: string }
 
 /** Connects a Player to React: one for each open document, following the chosen voice and speed. */
-export function useReader(doc: Doc | null, listening: Listening, { voiceId, rate, searching }: ListeningState) {
+export function useReader(doc: Doc | null, listening: Listening, voices: ListeningState) {
+  const { voiceId, rate } = voices
+  /** A voice may turn up any moment without the reader doing anything. */
+  const searching = voiceId === null && (voices.searching || voices.natural === 'checking' || voices.natural === 'starting')
   const [player, setPlayer] = useState<Player | null>(null)
   const [state, setState] = useState<PlayerState>('paused')
   const [at, setAt] = useState<{ doc: Doc; position: Position } | null>(null)
   const position = at && at.doc === doc ? at.position : null // never a place in the document before
   const [problem, setProblem] = useState<string | null>(null)
   const latest = useRef({ doc, voiceId, rate, player, position, searching })
-  /** Where to start as soon as there is a voice: set when play is pressed while the browser still looks for its voices. */
+  /** Where to start as soon as there is a voice: set when play is pressed while voices are still being found or loaded. */
   const waiting = useRef<{ doc: Doc; from: Position | null } | null>(null)
   useEffect(() => {
     latest.current = { doc, voiceId, rate, player, position, searching }

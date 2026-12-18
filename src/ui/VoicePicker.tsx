@@ -21,6 +21,10 @@ export const GetVoicesButton = ({ listening }: { listening: Listening }) => (
   </button>
 )
 
+export const RetryNaturalButton = ({ listening }: { listening: Listening }) => (
+  <button type="button" className="quiet-button" onClick={() => void listening.retryNatural()}>Try again</button>
+)
+
 interface Props {
   listening: Listening
   voices: ListeningState
@@ -103,6 +107,7 @@ export function VoicePicker({ listening, voices, reading, onPreview, onClose }: 
       {natural !== 'unsupported' && natural !== 'checking' && (
         <fieldset>
           <legend>Natural voices</legend>
+          {natural === 'ready' && voices.slow && <p className="picker-note">{SLOW}</p>}
           {natural === 'ready' ? list(naturalVoices) : <NaturalOffer listening={listening} voices={voices} />}
         </fieldset>
       )}
@@ -120,7 +125,14 @@ export function VoicePicker({ listening, voices, reading, onPreview, onClose }: 
 function NaturalOffer({ listening, voices: { natural, problem } }: { listening: Listening; voices: ListeningState }) {
   if (natural === 'downloading') return <p className="picker-note">Downloading. You can keep listening meanwhile.</p>
   if (natural === 'starting') return <p className="picker-note">Getting them ready.</p>
-  if (natural === 'slow') return <p className="picker-note">{SLOW}</p>
+  if (natural === 'slow') {
+    return (
+      <div className="picker-offer">
+        <p className="picker-note">{SLOW}</p>
+        <RetryNaturalButton listening={listening} />
+      </div>
+    )
+  }
   return (
     <div className="picker-offer">
       <p className="picker-note">
