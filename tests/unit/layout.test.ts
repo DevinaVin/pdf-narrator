@@ -184,4 +184,16 @@ describe('round 2', () => {
     const d = build([page(0, [at('Cells are tiny units', 700), at('\u2013 the smallest unit \u2013 of all life.', 682), at('- indented note', 640, 200)])])
     expect(sentenceTexts(d)[0]).toBe('Cells are tiny units \u2013 the smallest unit \u2013 of all life.')
   })
+  it('1. single-page notes with 28 pt paragraph gaps split into ten sentences', () => {
+    let y = 700
+    const lines = Array.from({ length: 5 }, (_, n) => [`Topic ${n}`, `Cells of kind ${n} are`, 'quite small']).flat().map((t, i) => {
+      if (i) y -= i % 3 === 2 ? 14 : 28
+      return at(t, y)
+    })
+    expect(build([page(0, lines)]).sentences).toHaveLength(10)
+  })
+  it('2. an index heading letter is its own sentence, not a drop cap', () => {
+    const p = page(0, [at('A', 700, 72, { h: 24 }), at('abdomen, 12', 676), at('acid, 14', 658)])
+    expect(sentenceTexts(build([p]))).toEqual(['A', 'abdomen, 12 acid, 14'])
+  })
 })

@@ -6,8 +6,6 @@ const PARAGRAPH_GAP = 1.5
 const TYPICAL_GAP_FACTOR = 1.35
 /** Pages with fewer gaps than this borrow the document-wide typical gap. */
 const MIN_GAPS_FOR_MEDIAN = 4
-/** Without continuation evidence a page's typical gap may not exceed the document's by more than this. */
-const PAGE_MEDIAN_CAP = 1.25
 /** Share of lines after a gap of about the typical size (or larger) that start lowercase for the page to count as running prose. */
 const CONTINUATION_SHARE = 0.3
 /** Gaps at least this fraction of the typical gap count when looking for continuation evidence. */
@@ -23,7 +21,9 @@ const SENTENCE_START = /^["'\u201C\u2018(\[\u00AB]*\p{Lu}/u
 export const isBulletGlyph = (text: string) => BULLET_GLYPHS.test(text)
 const isDash = (text: string) => text === '-' || text === '\u2013'
 const isLowercase = (text: string | undefined) => /^\p{Ll}/u.test(text ?? '')
-const isSingleLetter = (text: string) => /^\p{L}$/u.test(text)
+const isDropCap = (prev: Line, line: Line, first: string) =>
+  /^\p{L}$/u.test(lineText(prev.parts)) && isLowercase(first) && prev.h > HEIGHT_CHANGE * line.h &&
+  line.x > prev.x + BULLET_INDENT_TOLERANCE * line.h
 
 /** Lower median: with few gaps, one paragraph gap must not become the typical spacing. */
 const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor((xs.length - 1) / 2)]
@@ -49,8 +49,8 @@ function gapThresholds(lines: Line[], firstTokens: string[]): Map<number, number
     // the typical size or larger count as evidence of running prose.
     const after = list.filter((g) => g[0] >= TYPICAL_GAP_MATCH * base)
     const continues = after.length > 0 && after.filter((g) => g[1]).length >= CONTINUATION_SHARE * after.length
-    // No evidence: the gaps may be one-line paragraphs, so do not trust them as spacing.
-    const typical = continues ? base : docMedian === undefined ? 0 : Math.min(base, docMedian * PAGE_MEDIAN_CAP)
+    // No evidence: the gaps may be one-line paragraphs, so do not trust them as spacing at all.
+    const typical = continues ? base : 0
     out.set(page, Math.max(PARAGRAPH_GAP, TYPICAL_GAP_FACTOR * typical))
   }
   return out
@@ -117,8 +117,8 @@ export function paragraphBreaks(
     }
     if (!prev) return
     let b: boolean
-    // A drop cap is a single letter followed by the rest of its word on the next line.
-    if (isSingleLetter(lineText(prev.parts)) && isLowercase(first)) b = false
+    // A drop cap is a single, much larger letter with the rest of its word to its right on the next line.
+    if (isDropCap(prev, line, first)) b = false
     else if (prev.h > 0 && line.h > 0 && Math.max(prev.h, line.h) / Math.min(prev.h, line.h) > HEIGHT_CHANGE) b = true
     else if (!sameFlow) {
       if (item) item.x = null // columns and pages have their own margins
