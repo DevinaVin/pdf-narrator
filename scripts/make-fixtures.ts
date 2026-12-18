@@ -22,6 +22,16 @@ const outDir = join(root, 'tests', 'fixtures')
 
 const PAGE_W = 612
 const PAGE_H = 792
+// Fixed so regenerating produces identical bytes (pdf-lib otherwise stamps the current time).
+const FIXED_DATE = new Date('2026-01-01T00:00:00Z')
+
+function pin(doc: PDFDocument) {
+  doc.setCreationDate(FIXED_DATE)
+  doc.setModificationDate(FIXED_DATE)
+  doc.setProducer('pdf-narrator fixtures')
+  doc.setCreator('pdf-narrator fixtures')
+}
+
 const BAND = PAGE_H * 0.08 // top and bottom 8% are reserved for header/footer
 
 // Body lines per page. Breaks are deliberately uneven, as in real documents.
@@ -51,7 +61,8 @@ const pages: string[][] = [
 ]
 
 async function makeNotes(): Promise<Uint8Array> {
-  const doc = await PDFDocument.create()
+  const doc = await PDFDocument.create({ updateMetadata: false })
+  pin(doc)
   doc.registerFontkit(fontkit)
   const fontBytes = await readFile(join(root, 'node_modules/dejavu-fonts-ttf/ttf/DejaVuSans.ttf'))
   const font = await doc.embedFont(fontBytes, { subset: true })
@@ -73,7 +84,8 @@ async function makeNotes(): Promise<Uint8Array> {
 }
 
 async function makeScanned(): Promise<Uint8Array> {
-  const doc = await PDFDocument.create()
+  const doc = await PDFDocument.create({ updateMetadata: false })
+  pin(doc)
   const page = doc.addPage([PAGE_W, PAGE_H])
   page.drawRectangle({ x: 72, y: 72, width: PAGE_W - 144, height: PAGE_H - 144, color: rgb(0.85, 0.85, 0.85) })
   return doc.save()
