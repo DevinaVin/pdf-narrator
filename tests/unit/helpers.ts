@@ -1,0 +1,27 @@
+import type { DocText, RawItem, RawPage } from '../../src/text/types'
+import { buildDocText } from '../../src/text/segment'
+import { cleanupPages } from '../../src/text/cleanup'
+
+export const PAGE_H = 792
+
+/** A body line of text (or a positioned item). Body lines start at y=700 and step down 18. */
+export type Entry = string | { str: string; y: number; x?: number; hasEOL?: boolean }
+
+export const item = (str: string, y: number, x = 72, hasEOL = true): RawItem => ({ str, x, y, h: 12, w: str.length * 6, hasEOL })
+
+export function page(index: number, entries: Entry[], extra: Partial<RawPage> = {}): RawPage {
+  let n = 0
+  const items = entries.map((e) =>
+    typeof e === 'string' ? item(e, 700 - 18 * n++) : item(e.str, e.y, e.x, e.hasEOL ?? true),
+  )
+  return { index, height: PAGE_H, items, ...extra }
+}
+
+export function build(pages: RawPage[], skipHeaders = true): DocText {
+  const { lines, skippedLines } = cleanupPages(pages, { skipHeaders })
+  return buildDocText(lines, pages.length, skippedLines)
+}
+
+export const spokenText = (s: { words: { spoken: string }[] }) =>
+  s.words.map((w) => w.spoken).filter(Boolean).join(' ')
+export const sentenceTexts = (d: DocText) => d.sentences.map(spokenText)
