@@ -1,17 +1,5 @@
-import { lineText } from './cleanup'
+import { isBulletToken, paragraphBreaks } from './paragraphs'
 import type { DocText, Line, Position, Ref, Sentence, Word } from './types'
-
-const PARAGRAPH_GAP = 1.5
-/** A gap also has to exceed this multiple of the typical line gap, so double spacing is not a paragraph break. */
-const TYPICAL_GAP_FACTOR = 1.35
-/** Pages with fewer gaps than this borrow the document-wide typical gap. */
-const MIN_GAPS_FOR_PAGE_MEDIAN = 4
-/** A page's typical gap may not exceed the document's by more than this, so a page of one-line paragraphs is not read as spacing. */
-const PAGE_MEDIAN_CAP = 1.25
-const BULLET_INDENT_TOLERANCE = 0.25
-const BULLETS = /^[•·▪‣◦]+$/u
-const SENTENCE_END = /[.!?:]["'\u201D\u2019)\]\u00BB]*$/u
-const SENTENCE_START = /^["'\u201C\u2018(\[\u00AB]*\p{Lu}/u
 
 interface Token {
   text: string
@@ -21,38 +9,16 @@ interface Token {
   breakBefore: boolean
 }
 
-const median = (xs: number[]) => {
-  const s = [...xs].sort((a, b) => a - b)
-  return s[Math.floor(s.length / 2)]
-}
-
-/** Paragraph-gap threshold (in line heights) for each page. */
-function gapThresholds(lines: Line[]): Map<number, number> {
-  const byPage = new Map<number, number[]>()
-  const all: number[] = []
-  for (const l of lines) {
-    if (l.gapAfter <= 0) continue
-    all.push(l.gapAfter)
-    const list = byPage.get(l.page)
-    if (list) list.push(l.gapAfter)
-    else byPage.set(l.page, [l.gapAfter])
-  }
-  const docTypical = all.length >= MIN_GAPS_FOR_PAGE_MEDIAN ? median(all) : 0 // too few gaps: only the 1.5 rule
-  const out = new Map<number, number>()
-  for (const [page, gaps] of byPage) {
-    const typical = gaps.length >= MIN_GAPS_FOR_PAGE_MEDIAN ? Math.min(median(gaps), docTypical * PAGE_MEDIAN_CAP) : docTypical
-    out.set(page, Math.max(PARAGRAPH_GAP, TYPICAL_GAP_FACTOR * typical))
-  }
-  return out
-}
-
 function tokenize(lines: Line[]): Token[] {
   const tokens: Token[] = []
-  const thresholds = gapThresholds(lines)
-  let bulletX: number | null = null // x of the marker of the bullet item we are inside, on the current page
-  lines.forEach((line, li) => {
+  const lineStarts: number[] = []
+  lines.forEach((line) => {
     const start = tokens.length
+    lineStarts.push(start)
+    let partTokens: Token[] = [] // tokens of the previous part, for fake-bold repeats
     for (const part of line.parts) {
+      const mine: Token[] = []
+      let k = 0
       for (const m of part.text.matchAll(/\S+/gu)) {
         const ref: Ref = {
           page: line.page,
@@ -61,34 +27,33 @@ function tokenize(lines: Line[]): Token[] {
           end: part.start + m.index + m[0].length,
         }
         const last = tokens[tokens.length - 1]
-        if (m.index === 0 && part.joinsPrev && tokens.length > start) {
-          last.text += m[0]
-          last.refs.push(ref)
+        let tok: Token
+        if (part.repeat) {
+          tok = partTokens[k++]
+          tok?.refs.push(ref)
+        } else if (m.index === 0 && part.joinsPrev && tokens.length > start) {
+          tok = last
+          tok.text += m[0]
+          tok.refs.push(ref)
         } else {
-          tokens.push({ text: m[0], refs: [ref], firstInLine: tokens.length === start, lastInLine: false, breakBefore: false })
+          tok = { text: m[0], refs: [ref], firstInLine: tokens.length === start, lastInLine: false, breakBefore: false }
+          tokens.push(tok)
         }
+        mine.push(tok)
       }
+      if (!part.repeat) partTokens = mine
     }
-    if (tokens.length === start) return
-    tokens[tokens.length - 1].lastInLine = true
-    const first = tokens[start]
-    const isBullet = BULLETS.test(first.text) || first.text === '-'
-    const prev = li > 0 ? lines[li - 1] : null
-    if (prev && prev.page !== line.page) bulletX = null // margins can differ between pages
-    if (isBullet) bulletX = line.x
-    if (!prev || start === 0) return
-    if (isBullet) first.breakBefore = true
-    else if (prev.page !== line.page) {
-      first.breakBefore = SENTENCE_END.test(lineText(prev.parts)) && SENTENCE_START.test(first.text)
-    } else if (bulletX !== null && line.x <= bulletX + BULLET_INDENT_TOLERANCE * line.h) {
-      first.breakBefore = true // back at the marker's column: the item is over
-      bulletX = null
-    } else first.breakBefore = prev.gapAfter > thresholds.get(line.page)!
+    if (tokens.length > start) tokens[tokens.length - 1].lastInLine = true
+  })
+  const breaks = paragraphBreaks(lines, lineStarts.map((i) => tokens[i]?.text ?? ''))
+  lineStarts.forEach((i, li) => {
+    if (tokens[i]?.firstInLine) tokens[i].breakBefore = breaks[li]
   })
   return tokens
 }
 
 const spokenOf = (text: string) => text.replace(/\u00AD/g, '').normalize('NFKC')
+const HYPHEN_END = /\p{L}[-\u2010\u00AD]$/u
 
 interface Built { word: Word; breakBefore: boolean }
 
@@ -96,16 +61,14 @@ function buildWords(tokens: Token[]): Built[] {
   const out: Built[] = []
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i]
-    const bullet = BULLETS.test(t.text) || (t.firstInLine && t.text === '-')
+    const bullet = isBulletToken(t.text, t.firstInLine)
     let text = t.text
     let refs = t.refs
-    const next = tokens[i + 1]
-    if (
-      t.lastInLine && next && next.firstInLine && !next.breakBefore &&
-      /\p{L}[-\u00AD]$/u.test(text) && /^\p{Ll}/u.test(next.text)
-    ) {
+    let last = t.lastInLine
+    for (let next = tokens[i + 1]; last && next && next.firstInLine && !next.breakBefore && HYPHEN_END.test(text) && /^\p{Ll}/u.test(next.text); next = tokens[i + 1]) {
       text = text.slice(0, -1) + next.text
       refs = refs.concat(next.refs)
+      last = next.lastInLine
       i++
     }
     out.push({ word: { spoken: bullet ? '' : spokenOf(text), refs }, breakBefore: t.breakBefore })
@@ -123,7 +86,7 @@ function sentencesOf(words: Word[]): Sentence[] {
     offsets.push(text.length)
     text += w.spoken
   }
-  if (text === '') return [] // bullet marks only
+  if (text === '') return [] // bullet marks only; the caller attaches them to a neighbour
   segmenter ??= new Intl.Segmenter('en', { granularity: 'sentence' })
   const segs = [...segmenter.segment(text)]
   const sentences: Sentence[] = segs.map(() => ({ words: [], paragraphEnd: false }))
@@ -140,8 +103,16 @@ export function buildDocText(lines: Line[], pageCount: number, skippedLines: num
   const built = buildWords(tokenize(lines))
   const sentences: Sentence[] = []
   let para: Word[] = []
+  let orphans: Word[] = [] // bullet-only paragraphs, kept so their refs are not lost
   const flush = () => {
-    if (para.length) sentences.push(...sentencesOf(para))
+    if (!para.length) return
+    const found = sentencesOf(para)
+    if (!found.length) orphans.push(...para)
+    else {
+      found[0].words.unshift(...orphans)
+      orphans = []
+      sentences.push(...found)
+    }
     para = []
   }
   for (const b of built) {
@@ -149,6 +120,7 @@ export function buildDocText(lines: Line[], pageCount: number, skippedLines: num
     para.push(b.word)
   }
   flush()
+  if (orphans.length && sentences.length) sentences[sentences.length - 1].words.push(...orphans)
   return { sentences, pageCount, skippedLines }
 }
 

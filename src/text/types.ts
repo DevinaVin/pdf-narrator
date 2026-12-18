@@ -1,6 +1,9 @@
 import type { TextContent } from 'pdfjs-dist/types/src/display/api'
 
-/** One pdf.js text item. Coordinates are PDF user space (y grows upward). */
+/**
+ * One pdf.js text item, in the page's displayed orientation with the origin at the bottom-left
+ * (y grows upward). For rotated pages this differs from the item's own transform in `textContent`.
+ */
 export interface RawItem { str: string; x: number; y: number; h: number; w: number; hasEOL: boolean }
 /**
  * `items` holds every pdf.js TextItem of the page in stream order, empty ones
@@ -21,13 +24,18 @@ export interface LinePart {
   text: string
   /** True when this part continues the previous part's word (no whitespace, no visible gap). */
   joinsPrev: boolean
+  /** Fake bold: the same text drawn again at practically the same spot. Spoken once; its refs go to the original's words. */
+  repeat?: boolean
 }
 export interface Line {
   page: number
   /** x of the line's first text item, and the line's text height. */
   x: number
+  /** Dominant (character-weighted) text height. */
   h: number
   parts: LinePart[]
-  /** Baseline distance to the next kept line on the same page, in units of this line's height. 0 when there is none. */
+  /** Baseline distance to the next kept line below it on the same page, in units of the smaller line height. 0 when there is none. */
   gapAfter: number
+  /** The next kept line is higher on the same page: the reading order jumped to another column. */
+  jumpAfter: boolean
 }

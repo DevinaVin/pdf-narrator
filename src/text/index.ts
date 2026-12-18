@@ -5,7 +5,7 @@ import { buildDocText } from './segment'
 import type { DocText, RawPage } from './types'
 
 export * from './types'
-export { extractPages, PdfError } from './extract'
+export { extractPages, PdfError, classifyError } from './extract'
 export { cleanupPages } from './cleanup'
 export { buildDocText, wordAt } from './segment'
 

@@ -5,14 +5,14 @@ import { cleanupPages } from '../../src/text/cleanup'
 export const PAGE_H = 792
 
 /** A body line of text (or a positioned item). Body lines start at y=700 and step down 18. */
-export type Entry = string | { str: string; y: number; x?: number; hasEOL?: boolean }
+export type Entry = string | { str: string; y: number; x?: number; hasEOL?: boolean; h?: number }
 
-export const item = (str: string, y: number, x = 72, hasEOL = true): RawItem => ({ str, x, y, h: 12, w: str.length * 6, hasEOL })
+export const item = (str: string, y: number, x = 72, hasEOL = true, h = 12): RawItem => ({ str, x, y, h, w: str.length * h * 0.5, hasEOL })
 
 export function page(index: number, entries: Entry[], extra: Partial<RawPage> = {}): RawPage {
   let n = 0
   const items = entries.map((e) =>
-    typeof e === 'string' ? item(e, 700 - 18 * n++) : item(e.str, e.y, e.x, e.hasEOL ?? true),
+    typeof e === 'string' ? item(e, 700 - 18 * n++) : item(e.str, e.y, e.x, e.hasEOL ?? true, e.h),
   )
   return { index, height: PAGE_H, items, ...extra }
 }
