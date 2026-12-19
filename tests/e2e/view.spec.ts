@@ -216,11 +216,13 @@ test('selecting text by dragging does not move the position', async ({ page }) =
 })
 
 test('the highlight stays on the words after a resize', async ({ page }) => {
+  /** Some systems keep room for a scrollbar beside it. */
+  const available = () => page.evaluate(() => document.querySelector('.pages')!.clientWidth)
   await openNotes(page)
   await clickDivides(page)
   for (const width of [500, 1100]) {
     await page.setViewportSize({ width, height: 720 })
-    await expect.poll(async () => (await pageBox(page, 1).boundingBox())!.width).toBeCloseTo(width === 500 ? 476 : 856.8, -1)
+    await expect.poll(async () => (await pageBox(page, 1).boundingBox())!.width).toBeCloseTo(width === 500 ? await available() : 856.8, -1)
     expect(await marked(page)).toEqual(['The cell', 'divides fast.'])
     const [divides] = await wordCentres('divides fast.', 72, 12)
     await expect.poll(async () => {
@@ -477,10 +479,10 @@ test('no horizontal scroll on a phone', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 740 })
   const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
   await page.goto('./?engine=fake')
-  expect(await overflow()).toBe(0)
+  expect(await overflow()).toBeLessThanOrEqual(0) // less where room is kept for a scrollbar
   await open(page, asFile(`${'a-very-long-file-name-'.repeat(6)}.pdf`, await mixedPdf()))
   await layerReady(page, 0)
-  expect(await overflow()).toBe(0)
+  expect(await overflow()).toBeLessThanOrEqual(0) // less where room is kept for a scrollbar
 })
 
 test('only the app itself is contacted, and pdf.js extras load only when needed', async ({ page, baseURL }) => {
