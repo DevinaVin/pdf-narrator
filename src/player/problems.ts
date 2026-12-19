@@ -1,3 +1,5 @@
+import { ModelGoneError } from '../tts/kokoroEngine'
+
 /** Something could not be downloaded, such as the file of a voice. */
 export const isNetwork = (e: Error) => /fetch|network|load failed|downloaded/i.test(e.message)
 
@@ -22,6 +24,7 @@ export function downloadProblem(e: Error): string {
 
 /** What to tell the reader when an MP3 could not be made. */
 export function exportProblem(e: Error, during: 'loading' | 'making'): string {
+  if (e instanceof ModelGoneError) return 'The voice stopped, and it has to be downloaded again.'
   const what = `${e.name} ${e.message}`
   if (/quota|storage/i.test(what)) return 'There is not enough free storage for this. Make some room, then try again.'
   if (/RangeError|memory|allocation/i.test(what)) return 'This device ran out of memory. Close other tabs, then try again, or make the MP3 on a computer.'

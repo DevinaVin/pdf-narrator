@@ -28,7 +28,7 @@ export function createKokoroEngine(mode: KokoroMode): BufferEngine & { dispose()
   let loading: Promise<void> | null = null
   let rejectLoading = (_: Error) => {}
   let loaded = false
-  let crashed = false // after it was loaded
+  let crashed = false // after it was loaded, until it is loaded again
   let queue: Job[] = []
   let running: Job | null = null // stays set after an abort, until the worker is free again
 
@@ -55,7 +55,6 @@ export function createKokoroEngine(mode: KokoroMode): BufferEngine & { dispose()
   function restart(): Promise<void> {
     const current: Promise<void> = modelCached(mode).then((here) => {
       if (loading !== current) throw abortError() // disposed of meanwhile
-      crashed = false
       try {
         if (!here) throw new ModelGoneError()
         return start()
@@ -71,7 +70,7 @@ export function createKokoroEngine(mode: KokoroMode): BufferEngine & { dispose()
     const current = (worker = new Worker(new URL('./kokoro.worker.ts', import.meta.url), { type: 'module' }))
     const track = trackDownload(mode, (frac) => listeners.forEach((cb) => cb(frac)))
     const crash = (why: string) => {
-      crashed = loaded
+      crashed ||= loaded
       stop(new Error(`The natural voice stopped: ${why}`))
     }
     return new Promise<void>((resolve, reject) => {
@@ -84,6 +83,7 @@ export function createKokoroEngine(mode: KokoroMode): BufferEngine & { dispose()
           case 'ready':
             voices = KOKORO_VOICES.filter((v) => data.voiceIds.includes(v.id))
             loaded = true
+            crashed = false
             resolve()
             return next()
           case 'failed':

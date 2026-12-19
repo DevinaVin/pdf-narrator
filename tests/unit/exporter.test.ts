@@ -4,6 +4,7 @@ import { exportVoice, fileNameFor, fileSize, makingTime, megabytes, modelPlace, 
 import { guardPage, keepAwake, saveFile } from '../../src/export/page'
 import { DEFAULT_SETTINGS, type ListeningState } from '../../src/player/listening'
 import { exportProblem } from '../../src/player/problems'
+import { ModelGoneError } from '../../src/tts/kokoroEngine'
 import type { BufferEngine, Clip } from '../../src/tts/types'
 import { docOf } from './helpers'
 
@@ -274,6 +275,7 @@ describe('what the dialog says', () => {
     expect(exportProblem(new Error('no backend'), 'loading')).toContain("couldn't start")
     expect(exportProblem(new TypeError('Failed to fetch dynamically imported module: /exportDoc-1.js'), 'loading')).toContain('reload the page')
     expect(exportProblem(new TypeError('Importing a module script failed.'), 'loading')).toContain('reload the page')
+    for (const during of ['loading', 'making'] as const) expect(exportProblem(new ModelGoneError(), during)).toContain('downloaded again')
     expect(exportProblem(new Error('odd'), 'making')).toContain('sentence')
   })
 })

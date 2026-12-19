@@ -168,12 +168,14 @@ test('with a device voice uses Heart, and downloads only after asking', async ({
   await expect(dialog(page)).toContainText("Device voices can't be saved to a file, so the MP3 uses the Heart voice.")
   await expect(dialog(page)).toContainText('That is 326 MB, one time.')
   expect(asked).toEqual([])
+  await voiceOf(page).selectOption('bm_george')
   await button(page, 'Download voice (326 MB) and make MP3').click()
   await expect(page.getByRole('alert')).toHaveText("The download didn't finish. Check your connection, then try again.")
   expect(asked.length).toBeGreaterThan(0)
   expect(await guarded(page)).toBe(false)
   await button(page, 'Change options').click()
   await expect(button(page, 'Download voice (326 MB) and make MP3')).toBeVisible()
+  await expect(voiceOf(page)).toHaveValue('bm_george')
 })
 
 test('trying again after the download was cancelled elsewhere asks before downloading', async ({ page }) => {
@@ -224,6 +226,7 @@ test('trying again is about the document that failed, not the one that is open n
   await button(page, 'MP3 failed').click()
   await button(page, 'Try again').click()
   await expect(dialog(page).getByRole('heading', { name: 'Download notes.mp3' })).toBeVisible()
+  await expect(dialog(page)).not.toContainText('Click a word') // there is another document behind the dialog
   await button(page, 'Close').click()
   await openDialog(page)
   await expect(dialog(page).getByRole('heading', { name: 'Download other.mp3' })).toBeVisible()

@@ -97,7 +97,7 @@ function ExportDialog(props: Props & { state: ExportState; onClose: () => void }
           <button type="button" className="quiet-button" onClick={onClose}>Close</button>
         </div>
         <Progress state={state} />
-        {step === 'idle' && <Setup {...props} {...subject} again={again} />}
+        {step === 'idle' && <Setup {...props} {...subject} again={again} open={subject.doc === props.doc} />}
         {(step === 'loading' || step === 'making') && <Running state={state} onCancel={() => exporter.cancel()} />}
         {step === 'done' && (
           <>
@@ -113,7 +113,7 @@ function ExportDialog(props: Props & { state: ExportState; onClose: () => void }
             <p role="alert" className="picker-problem">{state.problem}</p>
             <div className="export-actions">
               <button type="button" className="solid-button" onClick={() => void exporter.retry()}>Try again</button>
-              <button type="button" className="quiet-button" onClick={() => exporter.reset()}>Change options</button>
+              <button type="button" className="quiet-button" onClick={() => exporter.revise()}>Change options</button>
             </div>
           </>
         )}
@@ -122,7 +122,7 @@ function ExportDialog(props: Props & { state: ExportState; onClose: () => void }
   )
 }
 
-function Setup({ exporter, listening, voices, doc, pdfName, position, again }: Props & { again: ExportRequest | null }) {
+function Setup({ exporter, listening, voices, doc, pdfName, position, again, open }: Props & { again: ExportRequest | null; open: boolean }) {
   const here = useMemo(() => (position && !isStart(doc, position) ? startFrom(doc, position) : null), [doc, position])
   const [fromHere, setFromHere] = useState(!!again?.from)
   const from = fromHere ? here : null
@@ -163,7 +163,7 @@ function Setup({ exporter, listening, voices, doc, pdfName, position, again }: P
           <input type="radio" name="export-from" checked={!!from} disabled={!here} onChange={() => setFromHere(true)} />
           <span>
             From current position
-            <span className="export-here">{here ? `Starts at “${firstWords(doc, here)}”` : 'Click a word in the document first.'}</span>
+            <span className="export-here">{here ? `Starts at “${firstWords(doc, here)}”` : open && 'Click a word in the document first.'}</span>
           </span>
         </label>
       </fieldset>

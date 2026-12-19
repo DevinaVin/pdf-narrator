@@ -184,6 +184,7 @@ describe('synthesize', () => {
     const engine = await started()
     worker().emit({ type: 'crashed', message: 'The graphics device was lost' })
     await expect(engine.ready()).rejects.toThrow(ModelGoneError)
+    await expect(engine.ready()).rejects.toThrow(ModelGoneError) // somebody else may ask as well
     expect(FakeWorker.all).toHaveLength(1)
     void engine.ready(true)
     expect(FakeWorker.all).toHaveLength(2)

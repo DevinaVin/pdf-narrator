@@ -105,8 +105,13 @@ export class Exporter {
     const plan = await this.plan()
     if (this.state !== failed || !this.#last) return
     const model = modelPlace(plan, this.#listening.state.natural)
-    if (model === 'missing') this.#set({ ...IDLE, again: this.#last })
+    if (model === 'missing') this.revise()
     else this.start({ ...this.#last, mode: plan.mode, model })
+  }
+
+  /** Asks about the failed export once more, so that something else can be chosen. */
+  revise() {
+    this.#set({ ...IDLE, again: this.#last })
   }
 
   cancel() {
