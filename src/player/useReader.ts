@@ -16,7 +16,9 @@ export function useReader(doc: Doc | null, listening: Listening, voices: Listeni
   /** A voice may turn up any moment without the reader doing anything. */
   const searching = voiceId === null && (voices.searching || voices.natural === 'checking' || voices.natural === 'starting')
   const [player, setPlayer] = useState<Player | null>(null)
-  const [state, setState] = useState<PlayerState>('paused')
+  /** Belongs to one file: another that takes its place has not been played yet. */
+  const [status, setStatus] = useState<{ file: OpenFile; state: PlayerState } | null>(null)
+  const state = status && status.file === doc?.file ? status.state : 'paused'
   const [at, setAt] = useState<{ doc: Doc; position: Position } | null>(null)
   const position = useMemo(() => {
     if (!doc || at?.doc.file !== doc.file) return null // never a place in the document before
@@ -34,7 +36,10 @@ export function useReader(doc: Doc | null, listening: Listening, voices: Listeni
 
   const readable = !!doc?.text.sentences.length && voiceId !== null
   useEffect(() => {
-    if (doc && !doc.text.sentences.length) waiting.current = null // not a wait for a voice: no sound later without being asked again
+    if (doc && !doc.text.sentences.length) { // not a wait for a voice: no sound later without being asked again
+      waiting.current = null
+      setStatus(null)
+    }
     if (!doc || !readable) return
     const { voiceId, rate, position, pastEnd } = latest.current
     const next = new Player(doc.text, listening.engineOf(voiceId!), {
@@ -57,7 +62,7 @@ export function useReader(doc: Doc | null, listening: Listening, voices: Listeni
       if (s === 'ended' && isActive()) bookmark.save(null)
       now = s
       remember()
-      setState(s)
+      setStatus({ file: doc.file, state: s })
       if (s !== 'paused') setProblem(null)
     })
     on<Error>('error', (e) => {
@@ -68,7 +73,7 @@ export function useReader(doc: Doc | null, listening: Listening, voices: Listeni
     setPlayer(next)
     const asked = waiting.current === doc.file
     waiting.current = null
-    if (asked) setState('paused') // what the player really is, until it says otherwise
+    if (asked) setStatus(null) // what the player really is, until it says otherwise
     if (asked && pastEnd) {
       bookmark.save(null)
       setAt({ doc, position: { s: doc.text.sentences.length - 1, w: -1 } })
@@ -86,7 +91,7 @@ export function useReader(doc: Doc | null, listening: Listening, voices: Listeni
       }
       next.destroy()
       setPlayer(null)
-      setState('paused')
+      setStatus(null)
       setProblem(null)
     }
   }, [doc, readable, listening])
@@ -99,12 +104,12 @@ export function useReader(doc: Doc | null, listening: Listening, voices: Listeni
   useEffect(() => {
     if (searching || voiceId !== null || !waiting.current) return
     waiting.current = null
-    setState('paused')
+    setStatus(null)
   }, [searching, voiceId])
 
   /** Reads from a word, or goes on where it was. Returns false when there is no voice to read with, or nothing to read. */
   const play = useCallback((from: Position | null) => {
-    const { doc, player, searching } = latest.current
+    const { doc, player, pastEnd, searching } = latest.current
     if (player) {
       if (from) player.playFrom(from)
       else player.resume()
@@ -112,15 +117,16 @@ export function useReader(doc: Doc | null, listening: Listening, voices: Listeni
     }
     if (from && doc) setAt({ doc, position: from })
     if (!searching || !doc?.text.sentences.length) return false
+    if (!from && pastEnd) setAt(null) // like play after the end
     waiting.current = doc.file
-    setState('loading')
+    setStatus({ file: doc.file, state: 'loading' })
     return true
   }, [])
   const pause = useCallback(() => {
     latest.current.player?.pause()
     if (!waiting.current) return
     waiting.current = null
-    setState('paused')
+    setStatus(null)
   }, [])
 
   return { player, state, position, problem, play, pause }

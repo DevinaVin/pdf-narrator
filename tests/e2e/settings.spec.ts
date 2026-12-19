@@ -385,3 +385,89 @@ test('gets the file of a saved voice only when it is played, and offline other v
   await expect.poll(() => sounding(page)).toBe(1)
   await expect(page.getByRole('alert')).toHaveCount(0)
 })
+
+/** Holds back the bytes of a file until it is released. */
+async function slowFile(page: Page, name: string) {
+  await page.evaluate((name) => {
+    const original = File.prototype.arrayBuffer
+    File.prototype.arrayBuffer = async function () {
+      if (this.name === name) await new Promise<void>((r) => ((window as unknown as { release: () => void }).release = r))
+      return original.call(this)
+    }
+  }, name)
+  return () => page.evaluate(() => (window as unknown as { release: () => void }).release())
+}
+
+test('playing the old file while another one opens does not answer the offer of the new one', async ({ page }) => {
+  await comeBack(page)
+  await openPdf(page, 'footers.pdf', await footersPdf())
+  const release = await slowFile(page, 'notes.pdf')
+  await page.locator('input[type=file]').setInputFiles(fixture('notes.pdf'))
+  await expect(page.getByText('Opening notes.pdf')).toBeAttached()
+  await play(page)
+  await expect.poll(() => sounding(page)).toBe(1)
+  await release()
+  await expect(offer(page)).toHaveText('Resume from page 2?')
+  await expect(button(page, 'Play')).toBeVisible()
+  expect(await sounding(page)).toBe(0)
+  await button(page, 'Resume').click()
+  await expect.poll(async () => (await spoken(page)).at(-1)).toBe(REST)
+})
+
+test.describe('while the saved natural voice loads', () => {
+  test.beforeEach(async ({ page }) => {
+    await savedModel(page)
+    await openWithDevice(page, [])
+    await expect(page.getByText('Getting the natural voices ready.')).toBeVisible({ timeout: 8000 })
+    await button(page, /^Voice/).click()
+    await skipHeaders(page).uncheck()
+    await page.keyboard.press('Escape')
+  })
+  const skip = async (page: Page) => {
+    await button(page, /^Voice/).click()
+    await skipHeaders(page).check()
+    await page.keyboard.press('Escape')
+  }
+
+  test('a press of play is dropped when nothing is left to read, and can be made again', async ({ page }) => {
+    await openPdf(page, 'stamps.pdf', await stampsPdf())
+    await play(page)
+    await expect(button(page, 'Pause')).toBeVisible()
+    await skip(page)
+    await expect(button(page, 'Play')).toBeVisible()
+    await button(page, /^Voice/).click()
+    await skipHeaders(page).uncheck()
+    await page.keyboard.press('Escape')
+    await finishLoading(page)
+    await expect(page.locator('.voice-button')).toContainText('Heart')
+    await expect(button(page, 'Play')).toBeVisible()
+    expect(await sounding(page)).toBe(0)
+    await play(page)
+    await expect(page.getByText('End of the document')).toBeAttached()
+  })
+
+  test('a press of play on the old file does not leave the next one waiting', async ({ page }) => {
+    const release = await slowFile(page, 'footers.pdf')
+    await page.locator('input[type=file]').setInputFiles(asFile('footers.pdf', await footersPdf()))
+    await expect(page.getByText('Opening footers.pdf')).toBeAttached()
+    await play(page)
+    await expect(button(page, 'Pause')).toBeVisible()
+    await release()
+    await expect(page.getByRole('heading', { name: 'footers.pdf' })).toBeVisible()
+    await expect(button(page, 'Play')).toBeVisible()
+  })
+
+  test('play reads from the beginning when the place was in a footer that is skipped now', async ({ page }) => {
+    await openPdf(page, 'footers.pdf', await footersPdf())
+    await page.getByTestId('page-2').scrollIntoViewIfNeeded()
+    await page.getByTestId('page-2').locator('[data-item]', { hasText: 'Sheet 3' }).click()
+    await button(page, 'Pause').click()
+    await skip(page)
+    await play(page)
+    // The clips are too short for a word to be marked, so this looks at the sentence, in every frame.
+    const fromTheStart = page.waitForFunction(() => [...(CSS.highlights.get('reading') ?? [])]
+      .some((r) => (r as Range).toString() === 'Page number 1 has text.'))
+    await finishLoading(page)
+    await fromTheStart
+  })
+})
