@@ -1,9 +1,10 @@
 import { nextTask } from '../nextTask'
 import { unlessAborted } from '../tts/abort'
+import { joinSpeech } from '../tts/speech'
 import { LIVE_OK_FACTOR } from '../tts/speedCheck'
 import type { SystemEngine } from '../tts/systemEngine'
-import type { BufferEngine, Voice, VoiceEngine } from '../tts/types'
-import { KOKORO_VOICES } from '../tts/voices'
+import type { BufferEngine, Clip, Voice, VoiceEngine } from '../tts/types'
+import { KOKORO_VOICES, splitForVoice } from '../tts/voices'
 import { downloadProblem, isNetwork } from './problems'
 
 /** What the reader chose. Everything worth keeping between visits is here. */
@@ -59,6 +60,8 @@ export interface Loan {
   engine: BufferEngine
   /** Has to be called when the export is over, also after a failure. */
   release(): void
+  /** Milliseconds that the export had to wait for reading so far. */
+  waited: number
 }
 
 /** One measurement can be spoiled by something else the computer is doing. */
@@ -251,12 +254,19 @@ export class Listening {
   }
 
   /**
-   * Shares the engine with an export. It makes one clip at a time, so the clips of an export wait
-   * while one is needed to listen to. What the export downloads can be listened to as well.
+   * Shares the engine with an export. It makes one clip at a time, so the export asks for a long
+   * sentence piece by piece, and waits before each while a clip is needed to listen to. What the
+   * export downloads can be listened to as well.
    */
   lend(): Loan {
     const { natural } = this.#sources
+    const whenFree = async (signal: AbortSignal) => {
+      const since = performance.now()
+      while (this.#clips) await unlessAborted(new Promise<void>((go) => this.#whenQuiet.push(go)), signal)
+      loan.waited += performance.now() - since
+    }
     const loan: Loan = {
+      waited: 0,
       engine: {
         ...natural,
         onProgress: (cb) => void this.#loans.set(loan, cb),
@@ -265,8 +275,13 @@ export class Listening {
           if (this.state.natural === 'available' || this.state.natural === 'failed') void this.#getNatural('starting')
         },
         synthesize: async (text, voiceId, signal) => {
-          while (this.#clips) await unlessAborted(new Promise<void>((go) => this.#whenQuiet.push(go)), signal)
-          return natural.synthesize(text, voiceId, signal)
+          const clips: Clip[] = []
+          for (const piece of splitForVoice(text)) {
+            await whenFree(signal)
+            clips.push(await natural.synthesize(piece, voiceId, signal))
+          }
+          const spoken = clips.filter((clip) => !clip.silent)
+          return spoken.length ? { ...spoken[0], samples: joinSpeech(spoken.map((clip) => clip.samples)) } : clips[0]
         },
       },
       release: () => {

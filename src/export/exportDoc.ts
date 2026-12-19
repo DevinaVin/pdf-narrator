@@ -21,11 +21,12 @@ export async function exportDoc(
   const parts = spokenFrom(doc, from)
   let mp3: Mp3Stream | null = null
 
-  /** A second of sound takes about 6 ms on a fast computer, so the page gets a turn after each. */
+  /** The page gets a turn after every half second of sound, which takes about 3 ms on a fast computer. */
   const encode = async (samples: Float32Array, sampleRate: number) => {
     mp3 ??= new Mp3Stream(sampleRate)
-    for (let at = 0; at < samples.length; at += sampleRate) {
-      mp3.add(samples.subarray(at, at + sampleRate))
+    const slice = sampleRate / 2
+    for (let at = 0; at < samples.length; at += slice) {
+      mp3.add(samples.subarray(at, at + slice))
       await nextTask()
       if (signal.aborted) throw abortError()
     }

@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { keepAwake } from '../../src/export/page'
+import { guardPage, keepAwake } from '../../src/export/page'
 
 afterEach(() => vi.unstubAllGlobals())
 const settle = () => new Promise((r) => setTimeout(r))
@@ -44,4 +44,21 @@ it('lets go of a lock that comes after the end, and does without one', async () 
   setup(async () => { throw new Error('low battery') })
   keepAwake(new AbortController().signal)
   await settle()
+})
+
+it('asks before the page is left until the export is over, also in older browsers', () => {
+  const page = new EventTarget()
+  vi.stubGlobal('window', page)
+  const over = new AbortController()
+  guardPage(over.signal)
+  const leave = () => {
+    let shown: unknown = ''
+    const event = new Event('beforeunload', { cancelable: true })
+    Object.defineProperty(event, 'returnValue', { get: () => shown, set: (v) => (shown = v) })
+    page.dispatchEvent(event)
+    return { prevented: event.defaultPrevented, asks: !!shown }
+  }
+  expect(leave()).toEqual({ prevented: true, asks: true })
+  over.abort()
+  expect(leave()).toEqual({ prevented: false, asks: false })
 })

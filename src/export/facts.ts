@@ -1,7 +1,7 @@
 import { KOKORO_VOICES } from '../tts/voices'
 import type { KokoroMode } from '../tts/kokoroModel'
 import type { Voice } from '../tts/types'
-import type { Settings } from '../player/listening'
+import type { ListeningState, Settings } from '../player/listening'
 
 /** The name of the PDF, without what Windows, macOS or Android do not allow in a file name. */
 export function fileNameFor(pdfName: string): string {
@@ -12,6 +12,15 @@ export function fileNameFor(pdfName: string): string {
 /** Device voices give no sound that could be saved. */
 export function exportVoice({ prefer, naturalId }: Pick<Settings, 'prefer' | 'naturalId'>): Voice {
   return (prefer === 'natural' && KOKORO_VOICES.find((v) => v.id === naturalId)) || KOKORO_VOICES[0]
+}
+
+/** Whether the model is on this device, being downloaded for listening already, or may be downloaded only after asking. */
+export type ModelPlace = 'here' | 'coming' | 'missing'
+
+export function modelPlace({ mode, cached }: { mode: KokoroMode; cached: boolean }, natural: ListeningState['natural']): ModelPlace {
+  if (mode === 'webgpu' && natural === 'downloading') return 'coming'
+  if (mode === 'webgpu' && (natural === 'starting' || natural === 'ready')) return 'here'
+  return cached ? 'here' : 'missing'
 }
 
 /** Seconds of work to expect per second of speech, before anything was exported. */

@@ -171,10 +171,48 @@ test('with a device voice uses Heart, and downloads only after asking', async ({
   await expect(page.getByRole('alert')).toHaveText("The download didn't finish. Check your connection, then try again.")
   expect(asked.length).toBeGreaterThan(0)
   expect(await guarded(page)).toBe(false)
-  await button(page, 'Try again').click()
-  await expect(page.getByRole('alert')).toHaveText("The download didn't finish. Check your connection, then try again.")
   await button(page, 'Change options').click()
   await expect(button(page, 'Download voice (326 MB) and make MP3')).toBeVisible()
+})
+
+test('trying again after the download was cancelled elsewhere asks before downloading', async ({ page }) => {
+  const { asked } = await openWithDevice(page)
+  await button(page, /^Voice/).click()
+  await button(page, /^Get natural voices/).click()
+  await expect.poll(() => asked.length).toBeGreaterThan(0)
+  await page.keyboard.press('Escape')
+  await openDialog(page)
+  await expect(dialog(page)).toContainText('The natural voices are being downloaded: 0 of 326 MB.')
+  await makeMp3(page).click()
+  await expect(page.getByRole('progressbar', { name: 'Download of the voice' })).toHaveAttribute('value', '0')
+  await expect(dialog(page)).toContainText('0 of 326 MB')
+  await button(page, 'Close').click()
+  await page.getByRole('region', { name: 'Player' }).getByRole('button', { name: 'Cancel' }).click()
+  await button(page, 'MP3 failed').click()
+  await expect(page.getByRole('alert')).toHaveText('The download of the natural voices was stopped.')
+  const before = asked.length
+  await button(page, 'Try again').click()
+  await expect(dialog(page)).toContainText('That is 326 MB, one time.')
+  expect(asked.length).toBe(before)
+  await button(page, 'Download voice (326 MB) and make MP3').click()
+  await expect.poll(() => asked.length).toBeGreaterThan(before)
+  await button(page, 'Cancel').click()
+})
+
+test('trying again is about the document that failed, not the one that is open now', async ({ page }) => {
+  const { fail } = await openWithDevice(page)
+  fail()
+  await openDialog(page)
+  await makeMp3(page).click()
+  await expect(button(page, 'Try again')).toBeVisible()
+  await button(page, 'Close').click()
+  await openLong(page, 1, 'other.pdf')
+  await button(page, 'MP3 failed').click()
+  await button(page, 'Try again').click()
+  await expect(dialog(page).getByRole('heading', { name: 'Download notes.mp3' })).toBeVisible()
+  await button(page, 'Close').click()
+  await openDialog(page)
+  await expect(dialog(page).getByRole('heading', { name: 'Download other.mp3' })).toBeVisible()
 })
 
 test.describe('on a phone', () => {
@@ -196,7 +234,7 @@ test.describe('on a phone', () => {
     const count = (name: '__ended' | '__loads') => page.evaluate((name) => (window as unknown as Record<string, number>)[name], name)
     await openWithDevice(page)
     await openDialog(page)
-    await expect(dialog(page)).not.toContainText('downloaded first') // it is there already
+    await expect(dialog(page)).not.toContainText('downloaded first') // it is there already, with this voice
     expect(await count('__loads')).toBe(0)
     await page.evaluate(() => ((window as unknown as { __workMs: number }).__workMs = 60_000))
     await makeMp3(page).click()
@@ -214,6 +252,15 @@ test.describe('on a phone', () => {
     await finishLoading(page)
     expect((await file).suggestedFilename()).toBe('notes.mp3')
     await expect.poll(() => count('__ended')).toBe(2)
+  })
+
+  test('mentions the small file of a voice that is not here yet', async ({ page }) => {
+    await savedModel(page, ['bm_george'])
+    const { asked } = await openWithDevice(page)
+    await openDialog(page)
+    await expect(dialog(page)).toContainText('The Heart voice has to be downloaded first. That is about 0.5 MB, one time.')
+    await expect(button(page, 'Make MP3')).toBeEnabled()
+    expect(asked).toEqual([])
   })
 
   test('warns about a long export, and asks before the small model is downloaded', async ({ page }) => {

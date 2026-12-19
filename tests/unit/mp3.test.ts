@@ -139,6 +139,22 @@ describe('exportDoc', () => {
     await expect(exportDoc(docOf('One.', 'Two.'), engine, 'af_heart', null, () => {}, never)).rejects.toThrow('lost')
   })
 
+  it('does not ask again after a network error', async () => {
+    const { texts, engine } = voice(() => { throw new Error('Failed to fetch') })
+    await expect(exportDoc(docOf('One.', 'Two.'), engine, 'af_heart', null, () => {}, never)).rejects.toThrow('fetch')
+    expect(texts).toEqual(['One.'])
+    expect(engine.ready).not.toHaveBeenCalled()
+  })
+
+  it('encodes at most half a second of sound at a time', async () => {
+    const add = vi.spyOn(Mp3Stream.prototype, 'add')
+    await exportDoc(docOf('x'.repeat(33), 'y'), voice().engine, 'af_heart', null, () => {}, never)
+    const sizes = add.mock.calls.map(([samples]) => samples.length)
+    add.mockRestore()
+    expect(Math.max(...sizes)).toBe(RATE / 2)
+    expect(sizes.reduce((a, b) => a + b)).toBeCloseTo((3.4 + 0.25) * RATE)
+  })
+
   it('lets the page go on while it encodes', async () => {
     let turns = 0
     const timer = setInterval(() => turns++, 1)

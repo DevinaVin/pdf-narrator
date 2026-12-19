@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import type { Exporter, ExportState } from '../export/Exporter'
-import { exportVoice, fileSize, megabytes, timeText } from '../export/facts'
+import type { Exporter, ExportState, Plan } from '../export/Exporter'
+import { exportVoice, fileNameFor, fileSize, megabytes, modelPlace, timeText } from '../export/facts'
 import type { Listening, ListeningState } from '../player/listening'
 import { SECS_PER_CHAR, spokenFrom, startFrom } from '../player/timeline'
 import { isStart, type DocText, type Position } from '../text'
-import { MODEL_MB } from '../tts/kokoroModel'
+import { MODEL_MB, VOICE_MB } from '../tts/kokoroModel'
 
 const LONG_SECS = 600
 
@@ -23,6 +23,10 @@ export function Mp3Export(props: Props) {
   const state = useSyncExternalStore(exporter.subscribe, () => exporter.state)
   const [open, setOpen] = useState(false)
   const { step } = state
+  const close = () => {
+    setOpen(false)
+    if (exporter.state.again) exporter.reset() // the next one is about the open document
+  }
   // Another document may have nothing to read, but an export that was started stays in reach.
   if (!doc.sentences.length && step === 'idle' && !open) return null
   return (
@@ -34,7 +38,7 @@ export function Mp3Export(props: Props) {
         {step === 'done' && 'MP3 ready'}
         {step === 'failed' && 'MP3 failed'}
       </button>
-      {open ? <ExportDialog {...props} state={state} onClose={() => setOpen(false)} /> : <Progress state={state} />}
+      {open ? <ExportDialog {...props} state={state} onClose={close} /> : <Progress state={state} />}
     </>
   )
 }
@@ -57,6 +61,8 @@ function Progress({ state }: { state: ExportState }) {
 
 function ExportDialog(props: Props & { state: ExportState; onClose: () => void }) {
   const { state, exporter, onClose } = props
+  const { again } = state
+  const subject = again ? { doc: again.doc, pdfName: again.pdfName, position: again.from } : props
   const dialog = useRef<HTMLDialogElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const { step, fileName } = state
@@ -71,7 +77,7 @@ function ExportDialog(props: Props & { state: ExportState; onClose: () => void }
     if (!dialog.current!.contains(document.activeElement) || document.activeElement === dialog.current) heading.current!.focus()
   }, [step])
 
-  const title = { idle: 'Download MP3', loading: `Preparing ${fileName}`, making: `Making ${fileName}`, done: `${fileName} is ready`, failed: `${fileName} was not made` }[step]
+  const title = { idle: `Download ${fileNameFor(subject.pdfName)}`, loading: `Preparing ${fileName}`, making: `Making ${fileName}`, done: `${fileName} is ready`, failed: `${fileName} was not made` }[step]
   return (
     <dialog
       ref={dialog} className="export" aria-labelledby="export-title"
@@ -88,7 +94,7 @@ function ExportDialog(props: Props & { state: ExportState; onClose: () => void }
           <button type="button" className="quiet-button" onClick={onClose}>Close</button>
         </div>
         <Progress state={state} />
-        {step === 'idle' && <Setup {...props} />}
+        {step === 'idle' && <Setup {...props} {...subject} startHere={!!again?.from} />}
         {(step === 'loading' || step === 'making') && <Running state={state} onCancel={() => exporter.cancel()} />}
         {step === 'done' && (
           <>
@@ -103,7 +109,7 @@ function ExportDialog(props: Props & { state: ExportState; onClose: () => void }
           <>
             <p role="alert" className="picker-problem">{state.problem}</p>
             <div className="export-actions">
-              <button type="button" className="solid-button" onClick={() => exporter.retry()}>Try again</button>
+              <button type="button" className="solid-button" onClick={() => void exporter.retry()}>Try again</button>
               <button type="button" className="quiet-button" onClick={() => exporter.reset()}>Change options</button>
             </div>
           </>
@@ -113,11 +119,9 @@ function ExportDialog(props: Props & { state: ExportState; onClose: () => void }
   )
 }
 
-type Plan = Awaited<ReturnType<Exporter['plan']>>
-
-function Setup({ exporter, listening, voices, doc, pdfName, position }: Props) {
+function Setup({ exporter, listening, voices, doc, pdfName, position, startHere }: Props & { startHere: boolean }) {
   const here = useMemo(() => (position && !isStart(doc, position) ? startFrom(doc, position) : null), [doc, position])
-  const [fromHere, setFromHere] = useState(false)
+  const [fromHere, setFromHere] = useState(startHere)
   const from = fromHere ? here : null
   const parts = useMemo(() => spokenFrom(doc, from), [doc, from])
 
@@ -133,9 +137,9 @@ function Setup({ exporter, listening, voices, doc, pdfName, position }: Props) {
   if (!plan) return <p>Checking this device.</p>
 
   const { mode } = plan
-  const inUse = mode === 'webgpu' && ['downloading', 'starting', 'ready'].includes(natural)
-  const downloads = !plan.cached && !inUse
+  const model = modelPlace(plan, natural)
   const voice = exportVoice(listening.settings)
+  const voiceName = voice.label.split(',')[0]
   const deviceVoice = voices.deviceVoices.some((v) => v.id === voices.voiceId)
   const chars = parts.reduce((sum, { text }) => sum + text.length, 0)
   const pauses = parts.reduce((sum, { pause }) => sum + pause, 0)
@@ -162,22 +166,26 @@ function Setup({ exporter, listening, voices, doc, pdfName, position }: Props) {
       {work > LONG_SECS && <p className="export-warning">This will take more than 10 minutes. Keep this tab open until it is done.</p>}
       <div className="export-notes">
         {deviceVoice
-          ? <p>Device voices can't be saved to a file, so the MP3 uses the {voice.label.split(',')[0]} voice.</p>
+          ? <p>Device voices can't be saved to a file, so the MP3 uses the {voiceName} voice.</p>
           : <p>Voice: {voice.label}</p>}
         {rate !== 1 && <p>The MP3 is made at normal speed (1×). Your music or podcast app can play it faster or slower.</p>}
-        {downloads && <p>The voice has to be downloaded first. That is {MODEL_MB[mode]} MB, one time. Your PDF stays on this device.</p>}
+        {model === 'coming' && <p>The natural voices are being downloaded: {megabytesOf(voices.progress, mode)}. The MP3 starts when they are here.</p>}
+        {model === 'here' && !plan.voices.includes(voice.id) && <p>The {voiceName} voice has to be downloaded first. That is about {VOICE_MB} MB, one time.</p>}
+        {model === 'missing' && <p>The voice has to be downloaded first. That is {MODEL_MB[mode]} MB, one time. Your PDF stays on this device.</p>}
       </div>
       <div className="export-actions">
         <button
           type="button" className="solid-button"
-          onClick={() => exporter.start({ doc, pdfName, from, voiceId: voice.id, mode, downloads })}
+          onClick={() => exporter.start({ doc, pdfName, from, voiceId: voice.id, mode, model })}
         >
-          {downloads ? `Download voice (${MODEL_MB[mode]} MB) and make MP3` : 'Make MP3'}
+          {model === 'missing' ? `Download voice (${MODEL_MB[mode]} MB) and make MP3` : 'Make MP3'}
         </button>
       </div>
     </>
   )
 }
+
+const megabytesOf = (fraction: number, mode: Plan['mode']) => `${Math.round(fraction * MODEL_MB[mode])} of ${MODEL_MB[mode]} MB`
 
 function firstWords(doc: DocText, { s, w }: Position): string {
   const words = doc.sentences[s].words.slice(Math.max(0, w)).map((x) => x.spoken).filter(Boolean)
@@ -185,8 +193,8 @@ function firstWords(doc: DocText, { s, w }: Position): string {
 }
 
 function Running({ state, onCancel }: { state: ExportState; onCancel: () => void }) {
-  const { step, mode, downloads, fraction, secsLeft } = state
-  const downloading = step === 'loading' && downloads && fraction < 1
+  const { step, mode, model, fraction, secsLeft } = state
+  const downloading = step === 'loading' && model !== 'here' && fraction < 1
   const known = step === 'making' || downloading
   return (
     <>
@@ -196,7 +204,7 @@ function Running({ state, onCancel }: { state: ExportState; onCancel: () => void
           <span>{step === 'making' ? `${percent(state)}%` : downloading ? 'Downloading the voice (one time)' : 'Getting the voice ready'}</span>
           <span className="download-size">
             {step === 'making' && `${sentenceCase(timeText(secsLeft))} left`}
-            {downloading && `${Math.round(fraction * MODEL_MB[mode])} of ${MODEL_MB[mode]} MB`}
+            {downloading && megabytesOf(fraction, mode)}
           </span>
         </p>
       </div>

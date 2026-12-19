@@ -5,6 +5,8 @@ export type KokoroMode = 'webgpu' | 'wasm'
 
 /** Size of the one-time download, in megabytes. */
 export const MODEL_MB: Record<KokoroMode, number> = { webgpu: 326, wasm: 92 }
+/** Size of the file of one voice, which is needed as well. */
+export const VOICE_MB = 0.5
 
 const repo = 'onnx-community/Kokoro-82M-v1.0-ONNX'
 
@@ -23,6 +25,6 @@ export type FromWorker =
   | { type: 'progress'; file: string; loaded: number; total: number }
   | { type: 'ready'; voiceIds: string[] }
   | { type: 'failed'; message: string }
-  | { type: 'clip'; samples: Float32Array; sampleRate: number }
+  | { type: 'clip'; samples: Float32Array; sampleRate: number; silent: boolean }
   | { type: 'error'; message: string }
   | { type: 'crashed'; message: string }

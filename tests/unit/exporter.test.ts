@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Exporter, type ExportRequest } from '../../src/export/Exporter'
-import { exportVoice, fileNameFor, fileSize, makingTime, megabytes, timeText } from '../../src/export/facts'
+import { exportVoice, fileNameFor, fileSize, makingTime, megabytes, modelPlace, timeText } from '../../src/export/facts'
 import { guardPage, keepAwake, saveFile } from '../../src/export/page'
-import { DEFAULT_SETTINGS } from '../../src/player/listening'
+import { DEFAULT_SETTINGS, type ListeningState } from '../../src/player/listening'
 import { exportProblem } from '../../src/player/problems'
 import type { BufferEngine, Clip } from '../../src/tts/types'
 import { docOf } from './helpers'
@@ -43,21 +43,25 @@ function setup({ supported = false, cached = false } = {}) {
   const shared = handEngine()
   const release = vi.fn()
   const createSmall = vi.fn(() => own.engine)
-  const lend = vi.fn((): { engine: BufferEngine; release(): void } => ({ engine: shared.engine, release }))
-  const exporter = new Exporter({ lend, factor: null }, {
-    naturalSupported: async () => supported, naturalCached: async () => cached, smallCached: async () => cached, createSmall,
+  const loan = { engine: shared.engine as BufferEngine, release, waited: 0 }
+  const lend = vi.fn(() => loan)
+  const live = { natural: 'available', progress: 0 } as ListeningState
+  const now = { cached }
+  const exporter = new Exporter({ lend, factor: null, state: live }, {
+    naturalSupported: async () => supported, naturalCached: async () => now.cached, smallCached: async () => now.cached,
+    cachedVoices: async () => ['af_heart'], createSmall,
   })
   const start = (change: Partial<ExportRequest> = {}) =>
-    exporter.start({ doc, pdfName: 'notes.pdf', from: null, voiceId: 'af_heart', mode: supported ? 'webgpu' : 'wasm', downloads: !cached, ...change })
-  return { exporter, own, shared, release, createSmall, lend, start }
+    exporter.start({ doc, pdfName: 'notes.pdf', from: null, voiceId: 'af_heart', mode: supported ? 'webgpu' : 'wasm', model: cached ? 'here' : 'missing', ...change })
+  return { live, now, loan, exporter, own, shared, release, createSmall, lend, start }
 }
 const asks = (t: { asked: unknown[] }, n: number) => vi.waitFor(() => expect(t.asked).toHaveLength(n))
 
 describe('Exporter', () => {
   it('loads nothing until it is started, and knows what it would have to download', async () => {
     const t = setup()
-    expect(await t.exporter.plan()).toEqual({ mode: 'wasm', cached: false })
-    expect(await setup({ supported: true, cached: true }).exporter.plan()).toEqual({ mode: 'webgpu', cached: true })
+    expect(await t.exporter.plan()).toEqual({ mode: 'wasm', cached: false, voices: ['af_heart'] })
+    expect(await setup({ supported: true, cached: true }).exporter.plan()).toEqual({ mode: 'webgpu', cached: true, voices: ['af_heart'] })
     expect(t.createSmall).not.toHaveBeenCalled()
     expect(t.lend).not.toHaveBeenCalled()
   })
@@ -65,7 +69,7 @@ describe('Exporter', () => {
   it('downloads, makes and saves the file, then frees the voice', async () => {
     const t = setup()
     t.start()
-    expect(t.exporter.state).toMatchObject({ step: 'loading', fileName: 'notes.mp3', downloads: true, fraction: 0 })
+    expect(t.exporter.state).toMatchObject({ step: 'loading', fileName: 'notes.mp3', model: 'missing', fraction: 0 })
     expect(guardPage).toHaveBeenCalledTimes(1)
     expect(keepAwake).toHaveBeenCalledTimes(1)
     const over = vi.mocked(guardPage).mock.calls[0][0]
@@ -119,17 +123,76 @@ describe('Exporter', () => {
   })
 
   it('says what went wrong, and does the same export again on request', async () => {
-    const t = setup()
+    const t = setup({ cached: true })
     t.start({ from: { s: 1, w: -1 } })
-    t.own.failed('Failed to fetch')
+    t.own.failed('no backend')
     await vi.waitFor(() => expect(t.exporter.state.step).toBe('failed'))
-    expect(t.exporter.state.problem).toContain("didn't finish")
+    expect(t.exporter.state.problem).toContain("couldn't start")
     expect(t.own.engine.dispose).toHaveBeenCalled()
-    t.exporter.retry()
+    await t.exporter.retry()
     expect(t.exporter.state).toMatchObject({ step: 'loading', fileName: 'notes.mp3', problem: null })
     t.own.loaded()
     await asks(t.own, 1)
     expect(t.own.asked[0].text).toBe('Two.')
+  })
+
+  it('asks again before a retry that has to download, for the same document and place', async () => {
+    const t = setup({ supported: true })
+    t.live.natural = 'downloading'
+    t.live.progress = 0.3
+    t.start({ from: { s: 1, w: -1 }, model: 'coming' })
+    expect(t.exporter.state).toMatchObject({ step: 'loading', model: 'coming', fraction: 0.3 })
+    t.live.natural = 'available' // cancelled in the player bar
+    t.shared.engine.dispose()
+    await vi.waitFor(() => expect(t.exporter.state.step).toBe('failed'))
+    await t.exporter.retry()
+    expect(t.exporter.state).toMatchObject({ step: 'idle', again: { pdfName: 'notes.pdf', from: { s: 1, w: -1 } } })
+    expect(t.lend).toHaveBeenCalledTimes(1)
+    t.exporter.start({ ...t.exporter.state.again!, model: 'missing' })
+    expect(t.exporter.state).toMatchObject({ step: 'loading', again: null })
+  })
+
+  it('retries at once when the model has arrived meanwhile', async () => {
+    const t = setup()
+    t.start()
+    t.own.failed('Failed to fetch')
+    await vi.waitFor(() => expect(t.exporter.state.step).toBe('failed'))
+    t.now.cached = true
+    await t.exporter.retry()
+    expect(t.exporter.state).toMatchObject({ step: 'loading', model: 'here' })
+  })
+
+  it('gives the file back to the browser some time after it was let go', async () => {
+    const t = setup()
+    t.start({ doc: docOf('One.') })
+    t.own.loaded()
+    await asks(t.own, 1)
+    t.own.asked[0].give()
+    await vi.waitFor(() => expect(t.exporter.state.step).toBe('done'))
+    vi.useFakeTimers()
+    try {
+      t.exporter.reset()
+      vi.advanceTimersByTime(10_000)
+      expect(URL.revokeObjectURL).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(60_000)
+      expect(URL.revokeObjectURL).toHaveBeenCalledExactlyOnceWith('blob:1')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not count waiting for the reader as the speed of the voice', async () => {
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(0)
+    const t = setup({ supported: true, cached: true })
+    t.start()
+    t.shared.loaded()
+    await asks(t.shared, 1)
+    clock.mockReturnValue(8000)
+    t.loan.waited = 6000
+    t.shared.asked[0].give()
+    await asks(t.shared, 2)
+    expect(t.exporter.secsFor(100, 'webgpu')).toBeCloseTo(50) // 2 s of work for 4 characters
+    expect(t.exporter.state.secsLeft).toBeCloseTo(20) // at the pace it really goes
   })
 
   it('fails when a sentence fails twice', async () => {
@@ -176,6 +239,13 @@ describe('what the dialog says', () => {
     expect(fileNameFor('a/b:c*"d"?.pdf')).toBe('a_b_c__d__.mp3')
     expect(fileNameFor('.pdf')).toBe('document.mp3')
     expect(fileNameFor('..hidden .pdf')).toBe('hidden.mp3')
+  })
+
+  it('knows whether the model is here, on its way or has to be asked for', () => {
+    const at = (cached: boolean, natural: ListeningState['natural'], mode: 'webgpu' | 'wasm' = 'webgpu') => modelPlace({ mode, cached }, natural)
+    expect([at(true, 'slow'), at(false, 'ready'), at(false, 'starting')]).toEqual(['here', 'here', 'here'])
+    expect(at(false, 'downloading')).toBe('coming')
+    expect([at(false, 'available'), at(false, 'failed'), at(false, 'unsupported', 'wasm')]).toEqual(['missing', 'missing', 'missing'])
   })
 
   it('rounds times and sizes', () => {

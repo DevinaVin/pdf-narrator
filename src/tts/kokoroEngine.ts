@@ -69,7 +69,7 @@ export function createKokoroEngine(mode: KokoroMode): BufferEngine & { dispose()
         }
         const job = running
         running = null
-        if (data.type === 'clip') job?.resolve({ samples: data.samples, sampleRate: data.sampleRate })
+        if (data.type === 'clip') job?.resolve({ samples: data.samples, sampleRate: data.sampleRate, silent: data.silent })
         else job?.reject(new Error(`The natural voice could not read this text: ${data.message}`))
         next()
       }

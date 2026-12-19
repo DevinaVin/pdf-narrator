@@ -10,6 +10,8 @@ export interface Voice {
 export interface Clip {
   samples: Float32Array
   sampleRate: number
+  /** There was nothing to pronounce, so this is only a short silence. */
+  silent?: boolean
 }
 
 /**

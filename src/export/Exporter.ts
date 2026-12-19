@@ -5,12 +5,14 @@ import type { DocText, Position } from '../text/types'
 import { unlessAborted } from '../tts/abort'
 import type { KokoroMode } from '../tts/kokoroModel'
 import type { BufferEngine } from '../tts/types'
-import { fileNameFor, makingTime } from './facts'
+import { fileNameFor, makingTime, modelPlace, type ModelPlace } from './facts'
 import { guardPage, keepAwake, saveFile } from './page'
 
 export interface ExportSources {
   naturalSupported(): Promise<boolean>
   naturalCached(): Promise<boolean>
+  /** The natural voices whose own small files are on this device. */
+  cachedVoices(): Promise<string[]>
   /** The smaller model, which runs anywhere, for devices that cannot read aloud with natural voices. */
   createSmall(): BufferEngine & { dispose(): void }
   smallCached(): Promise<boolean>
@@ -23,23 +25,33 @@ export interface ExportRequest {
   from: Position | null
   voiceId: string
   mode: KokoroMode
-  /** The model is not on this device yet. */
-  downloads: boolean
+  /** Where the model was when the reader agreed. */
+  model: ModelPlace
 }
+
+export interface Plan {
+  mode: KokoroMode
+  cached: boolean
+  voices: string[]
+}
+
+type ListeningPart = Pick<Listening, 'lend' | 'factor' | 'state'>
 
 export interface ExportState {
   step: 'idle' | 'loading' | 'making' | 'done' | 'failed'
   fileName: string
   mode: KokoroMode
-  downloads: boolean
+  model: ModelPlace
   /** Of the download while loading, of the text while making. */
   fraction: number
   secsLeft: number
   problem: string | null
   file: { url: string; megabytes: number } | null
+  /** An export to ask about once more, because trying it again needs a download. */
+  again: ExportRequest | null
 }
 
-const IDLE: ExportState = { step: 'idle', fileName: '', mode: 'wasm', downloads: false, fraction: 0, secsLeft: 0, problem: null, file: null }
+const IDLE: ExportState = { step: 'idle', fileName: '', mode: 'wasm', model: 'here', fraction: 0, secsLeft: 0, problem: null, file: null, again: null }
 /** The speed is taken from this many sentences, so that a pause such as the computer sleeping is soon forgotten. */
 const MEASURED = 20
 /** Safari still reads the file some time after the download has begun. */
@@ -48,7 +60,7 @@ const KEEP_URL_MS = 60_000
 /** Makes one MP3 at a time. One for the whole visit, so that opening another document does not disturb it. */
 export class Exporter {
   state: ExportState = IDLE
-  #listening: Pick<Listening, 'lend' | 'factor'>
+  #listening: ListeningPart
   #sources: ExportSources
   #subscribers = new Set<() => void>()
   #stop = new AbortController()
@@ -56,7 +68,7 @@ export class Exporter {
   /** Seconds of work per character, as measured in this visit. */
   #speed: Partial<Record<KokoroMode, number>> = {}
 
-  constructor(listening: Pick<Listening, 'lend' | 'factor'>, sources: ExportSources) {
+  constructor(listening: ListeningPart, sources: ExportSources) {
     this.#listening = listening
     this.#sources = sources
   }
@@ -66,11 +78,12 @@ export class Exporter {
     return () => void this.#subscribers.delete(cb)
   }
 
-  /** Which model an export would use here, and whether it is already on this device. */
-  async plan(): Promise<{ mode: KokoroMode; cached: boolean }> {
-    const { naturalSupported, naturalCached, smallCached } = this.#sources
-    if (await naturalSupported()) return { mode: 'webgpu', cached: await naturalCached() }
-    return { mode: 'wasm', cached: await smallCached() }
+  /** Which model an export would use here, and what is already on this device. */
+  async plan(): Promise<Plan> {
+    const { naturalSupported, naturalCached, smallCached, cachedVoices } = this.#sources
+    const live = await naturalSupported()
+    const [cached, voices] = await Promise.all([live ? naturalCached() : smallCached(), cachedVoices()])
+    return { mode: live ? 'webgpu' : 'wasm', cached, voices }
   }
 
   /** How long it takes to make so much text, not counting a download. */
@@ -86,8 +99,14 @@ export class Exporter {
     void this.#run(request, this.#stop.signal)
   }
 
-  retry() {
-    if (this.#last) this.start(this.#last)
+  /** Does the failed export again, or asks about it first when it would have to download the model. */
+  async retry() {
+    const failed = this.state
+    const plan = await this.plan()
+    if (this.state !== failed || !this.#last) return
+    const model = modelPlace(plan, this.#listening.state.natural)
+    if (model === 'missing') this.#set({ ...IDLE, again: this.#last })
+    else this.start({ ...this.#last, mode: plan.mode, model })
   }
 
   cancel() {
@@ -95,14 +114,14 @@ export class Exporter {
     this.reset()
   }
 
-  /** Forgets a file that is done, or one that failed. */
+  /** Forgets a file that is done, or an export that failed. */
   reset() {
     const { file } = this.state
     if (file) setTimeout(() => URL.revokeObjectURL(file.url), KEEP_URL_MS)
     this.#set(IDLE)
   }
 
-  async #run({ doc, pdfName, from, voiceId, mode, downloads }: ExportRequest, signal: AbortSignal) {
+  async #run({ doc, pdfName, from, voiceId, mode, model }: ExportRequest, signal: AbortSignal) {
     const over = new AbortController()
     const end = () => {
       if (over.signal.aborted) return
@@ -114,7 +133,8 @@ export class Exporter {
     const set = (change: Partial<ExportState>) => {
       if (!signal.aborted) this.#set({ ...this.state, ...change })
     }
-    set({ step: 'loading', fileName: fileNameFor(pdfName), mode, downloads })
+    const fraction = model === 'coming' ? this.#listening.state.progress : 0
+    set({ step: 'loading', fileName: fileNameFor(pdfName), mode, model, fraction })
     guardPage(over.signal)
     keepAwake(over.signal)
     try {
@@ -124,7 +144,7 @@ export class Exporter {
       engine.onProgress((fraction) => this.state.step === 'loading' && set({ fraction }))
       const [{ exportDoc }] = await unlessAborted(Promise.all([import('./exportDoc'), engine.ready()]), signal)
 
-      const { measure, left } = this.#measure(doc, from, mode)
+      const { measure, left } = this.#measure(doc, from, mode, () => voice.waited)
       set({ step: 'making', ...left(0) })
       const blob = await exportDoc(doc, engine, voiceId, from, (done) => {
         measure(done)
@@ -144,22 +164,29 @@ export class Exporter {
 
   #small() {
     const engine = this.#sources.createSmall()
-    return { engine, release: () => engine.dispose() }
+    return { engine, release: () => engine.dispose(), waited: 0 }
   }
 
-  /** Follows how fast the text is being made. */
-  #measure(doc: DocText, from: Position | null, mode: KokoroMode) {
+  /** Follows how fast the text is being made. The time left includes waiting for the reader, as it has been lately. */
+  #measure(doc: DocText, from: Position | null, mode: KokoroMode, waited: () => number) {
     let chars = 0
     const upTo = [0, ...spokenFrom(doc, from).map(({ text }) => (chars += text.length))]
-    const marks = [{ at: performance.now(), chars: 0 }]
+    const mark = (done: number) => ({ at: performance.now(), waited: waited(), chars: upTo[done] })
+    const marks = [mark(0)]
+    let pace: number | null = null
     return {
       measure: (done: number) => {
-        marks.push({ at: performance.now(), chars: upTo[done] })
+        marks.push(mark(done))
         if (marks.length > MEASURED + 1) marks.shift()
         const [first, last] = [marks[0], marks.at(-1)!]
-        this.#speed[mode] = (last.at - first.at) / 1000 / (last.chars - first.chars)
+        const secs = (last.at - first.at) / 1000
+        pace = secs / (last.chars - first.chars)
+        this.#speed[mode] = (secs - (last.waited - first.waited) / 1000) / (last.chars - first.chars)
       },
-      left: (done: number) => ({ fraction: upTo[done] / chars, secsLeft: this.secsFor(chars - upTo[done], mode) }),
+      left: (done: number) => {
+        const rest = chars - upTo[done]
+        return { fraction: upTo[done] / chars, secsLeft: pace === null ? this.secsFor(rest, mode) : rest * pace }
+      },
     }
   }
 

@@ -2,7 +2,11 @@
 
 /** Has the browser ask before the page is left, until `over`. */
 export function guardPage(over: AbortSignal) {
-  window.addEventListener('beforeunload', (e) => e.preventDefault(), { signal: over })
+  const ask = (e: BeforeUnloadEvent) => {
+    e.preventDefault()
+    e.returnValue = 'leave?' // for Chromium before 119. The text is never shown.
+  }
+  window.addEventListener('beforeunload', ask, { signal: over })
 }
 
 /** Keeps the screen on until `over`, where the browser allows it. It lets go by itself whenever the tab is hidden. */

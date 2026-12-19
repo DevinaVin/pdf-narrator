@@ -2,7 +2,10 @@ import { describe, expect, it, vi } from 'vitest'
 import { Listening, type Settings } from '../../src/player/listening'
 import { voiceProblem } from '../../src/player/problems'
 import type { Voice } from '../../src/tts/types'
-import { KOKORO_VOICES } from '../../src/tts/voices'
+import { ClipQueue } from '../../src/player/ClipQueue'
+import { speakText } from '../../src/tts/speech'
+import { KOKORO_VOICES, splitForVoice } from '../../src/tts/voices'
+import { docOf } from './helpers'
 
 const device = (id: string, online = false): Voice => ({ id, label: id, engine: 'system', online })
 const aborted = () => new DOMException('Stopped', 'AbortError')
@@ -451,6 +454,105 @@ describe('lending the natural voice to an export', () => {
     await second
     await exported
     expect(texts()).toEqual(['live', 'live', 'export'])
+  })
+
+  const LONG = 'A long sentence goes on and on, with one clause after another, '.repeat(16).trim() + '.'
+  const PIECES = splitForVoice(LONG)
+
+  /** Makes one clip at a time, in order, like the real worker. */
+  async function oneAtATime(ms: number) {
+    const t = setup({ cached: true })
+    await settle()
+    await t.done()
+    const made: string[] = []
+    let free = Promise.resolve()
+    t.natural.synthesize.mockImplementation((text) => {
+      const clip = free.then(() => new Promise<void>((r) => setTimeout(r, ms))).then(() => {
+        made.push(text)
+        return { samples: new Float32Array(240).fill(0.1), sampleRate: 24000 }
+      })
+      free = clip.then(() => {})
+      return clip
+    })
+    return { ...t, made, live: t.listening.engineOf('af_heart') as typeof t.natural }
+  }
+
+  it('lets reading in between the pieces of a long sentence', async () => {
+    expect(PIECES.length).toBeGreaterThan(2)
+    const t = await oneAtATime(5)
+    const exported = t.listening.lend().engine.synthesize(LONG, 'af_heart', signal)
+    await task()
+    await t.live.synthesize('live', 'af_heart', signal)
+    expect(t.made).toEqual([PIECES[0], 'live'])
+    await exported
+    expect(t.made).toEqual([PIECES[0], 'live', ...PIECES.slice(1)])
+  })
+
+  it('finishes while somebody goes on listening', async () => {
+    const t = await oneAtATime(2)
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:')
+    vi.spyOn(URL, 'revokeObjectURL').mockReturnValue()
+    const clips = new ClipQueue(docOf(...Array.from({ length: 500 }, (_, i) => `Live ${i}.`)))
+    clips.setVoice({ engine: t.live, id: 'af_heart' })
+    const loan = t.listening.lend()
+    let exported = false
+    void loan.engine.synthesize(LONG, 'af_heart', signal).then(() => (exported = true))
+    let s = 0
+    for (; !exported && s < 400; s++) {
+      const clip = clips.now({ s, w: -1 })
+      clips.ahead([s + 1, s + 2, s + 3], () => true)
+      await clip.done
+      await new Promise((r) => setTimeout(r, 8)) // the sentence sounds
+    }
+    clips.clear()
+    expect(exported).toBe(true)
+    expect(s).toBeGreaterThan(1)
+    expect(t.made.filter((text) => !text.startsWith('Live'))).toEqual(PIECES)
+    expect(loan.waited).toBeGreaterThan(0)
+    vi.restoreAllMocks()
+  })
+
+  it('sounds the same in an export as when it is read', async () => {
+    // Silence around each piece, and one piece with nothing to pronounce.
+    const generate = async (piece: string) => {
+      if (piece === PIECES[1]) return null
+      const sound = new Float32Array(12000 + piece.length)
+      return sound.fill(0.1 + PIECES.indexOf(piece) / 10, 5000, 7000 + piece.length)
+    }
+    const t = setup({ cached: true })
+    await settle()
+    await t.done()
+    t.natural.synthesize.mockImplementation(async (text) => ({
+      samples: new Float32Array(await speakText(text, generate, () => false)), sampleRate: 24000, silent: text === PIECES[1],
+    }))
+    const { samples } = await t.listening.lend().engine.synthesize(LONG, 'af_heart', signal)
+    expect(samples).toEqual(await speakText(LONG, generate, () => false))
+  })
+
+  it('waits for a speed check, which it would spoil', async () => {
+    const t = setup({ cached: true })
+    let measured = (_: number) => {}
+    t.speedFactor.mockReturnValueOnce(new Promise((r) => (measured = r)))
+    await settle()
+    await t.done()
+    expect(t.speedFactor).toHaveBeenCalled()
+    const exported = t.listening.lend().engine.synthesize('export', 'af_heart', signal)
+    await task()
+    expect(t.natural.synthesize).not.toHaveBeenCalled()
+    measured(0.1)
+    await exported
+  })
+
+  it('keeps the engine when reading turns out to be too slow during an export', async () => {
+    const t = setup({ cached: true, files: [], factor: 2 })
+    await settle()
+    await t.done() // not measured yet: that needs the file of a voice
+    const loan = t.listening.lend()
+    await (t.listening.engineOf('af_heart') as typeof t.natural).synthesize('live', 'af_heart', signal)
+    expect(t.now().natural).toBe('slow')
+    expect(t.natural.dispose).not.toHaveBeenCalled()
+    loan.release()
+    expect(t.natural.dispose).toHaveBeenCalledTimes(1)
   })
 
   it('stops waiting when the export is cancelled', async () => {

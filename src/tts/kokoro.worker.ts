@@ -54,13 +54,16 @@ function refuseBadInput(tts: KokoroTTS) {
 }
 
 async function speak(text: string, voice: string) {
+  let silent = true
   const samples = await speakText(
     text,
     async (piece) => {
       await new Promise((resolve) => setTimeout(resolve)) // lets a cancel message in
       if (cancelled) return null
       try {
-        return (await tts.generate(piece, { voice: voice as 'af_heart' })).audio as Float32Array
+        const { audio } = await tts.generate(piece, { voice: voice as 'af_heart' })
+        silent = false
+        return audio as Float32Array
       } catch (e) {
         if (e instanceof NothingToSayError) return null
         throw e
@@ -68,7 +71,7 @@ async function speak(text: string, voice: string) {
     },
     () => cancelled,
   )
-  post({ type: 'clip', samples, sampleRate: SAMPLE_RATE }, [samples.buffer as ArrayBuffer])
+  post({ type: 'clip', samples, sampleRate: SAMPLE_RATE, silent }, [samples.buffer as ArrayBuffer])
 }
 
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e))

@@ -1,4 +1,5 @@
-// Turning a text of any length into one stretch of speech. Runs inside the Kokoro worker.
+// Turning a text of any length into one stretch of speech. Runs inside the Kokoro worker, except for
+// joining the pieces that an export asks for one by one.
 import { abortError } from './abort'
 import { splitForVoice } from './voices'
 
