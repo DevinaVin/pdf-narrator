@@ -194,7 +194,7 @@ function useShortcuts(actions: Record<string, () => void>) {
       if (!action || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return
       const onSlider = (e.target as Element | null)?.matches?.('input[type=range]')
       // A slider moves with the arrow keys, but Space does nothing there.
-      if (!(onSlider && e.key === ' ') && (e.target as Element | null)?.closest?.('input, select, textarea, [contenteditable], .picker')) return
+      if (!(onSlider && e.key === ' ') && (e.target as Element | null)?.closest?.('input, select, textarea, [contenteditable], .picker, dialog')) return
       // Space presses a button, but the arrow keys do nothing there.
       if (e.key === ' ' && (e.target as Element).closest?.('button, a, summary')) return
       e.preventDefault() // Space would scroll the page

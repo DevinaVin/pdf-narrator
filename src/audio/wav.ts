@@ -1,5 +1,11 @@
 import type { Clip } from '../tts/types'
 
+/** One sample as a 16-bit number. */
+export function toInt16(sample: number): number {
+  const s = Math.max(-1, Math.min(1, sample))
+  return s < 0 ? s * 0x8000 : s * 0x7fff
+}
+
 /** Packs a clip as a 16-bit mono WAV file. */
 export function toWav({ samples, sampleRate }: Clip): Blob {
   const bytes = samples.length * 2
@@ -17,9 +23,6 @@ export function toWav({ samples, sampleRate }: Clip): Blob {
   view.setUint16(34, 16, true) // bits per sample
   tag(36, 'data')
   view.setUint32(40, bytes, true)
-  samples.forEach((sample, i) => {
-    const s = Math.max(-1, Math.min(1, sample))
-    view.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true)
-  })
+  samples.forEach((sample, i) => view.setInt16(44 + i * 2, toInt16(sample), true))
   return new Blob([view.buffer], { type: 'audio/wav' })
 }

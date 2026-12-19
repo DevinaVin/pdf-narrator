@@ -2,7 +2,7 @@ import { toWav } from '../audio/wav'
 import type { DocText, Position } from '../text/types'
 import type { BufferEngine, VoiceEngine } from '../tts/types'
 import { ClipQueue, type Clip } from './ClipQueue'
-import { secsBefore, seekBy, textFrom } from './timeline'
+import { nearestSpoken, secsBefore, seekBy, startFrom, textFrom } from './timeline'
 
 export type PlayerState = 'playing' | 'paused' | 'loading' | 'ended'
 
@@ -78,9 +78,8 @@ export class Player extends EventTarget {
 
   playFrom(p: Position) {
     if (this.#dead) return
-    if (textFrom(this.#doc, p)) return this.#play({ ...p, offset: secsBefore(this.#doc, p) })
-    const next = this.#spoken(p.s + 1, 1) // a bullet at the very end of a sentence
-    if (next !== null) this.#play({ s: next, w: -1, offset: 0 })
+    const at = startFrom(this.#doc, p)
+    if (at) this.#play({ ...at, offset: secsBefore(this.#doc, at) })
   }
 
   pause() {
@@ -183,10 +182,8 @@ export class Player extends EventTarget {
     return this.#life.signal.aborted
   }
 
-  /** The nearest sentence with something to say, from `s` on. */
   #spoken(s: number, step: number): number | null {
-    for (; s >= 0 && s < this.#doc.sentences.length; s += step) if (textFrom(this.#doc, { s, w: 0 })) return s
-    return null
+    return nearestSpoken(this.#doc, s, step)
   }
 
   /** Seconds from the start of the current sentence at normal speed. */

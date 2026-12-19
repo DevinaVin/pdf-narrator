@@ -458,6 +458,8 @@ test('the drop zone works by keyboard', async ({ page }) => {
   await expect(pageBox(page, 0)).toBeVisible()
   await expect(page.getByRole('heading', { name: 'notes.pdf' })).toBeFocused()
   await page.keyboard.press('Tab')
+  await expect(page.getByRole('button', { name: 'Download MP3' })).toBeFocused()
+  await page.keyboard.press('Tab')
   await expect(page.getByRole('button', { name: 'Open another' })).toBeFocused()
 })
 

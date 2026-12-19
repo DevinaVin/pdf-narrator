@@ -1,4 +1,5 @@
-import { abortError } from '../tts/abort'
+import { nextTask } from '../nextTask'
+import { unlessAborted } from '../tts/abort'
 import { LIVE_OK_FACTOR } from '../tts/speedCheck'
 import type { SystemEngine } from '../tts/systemEngine'
 import type { BufferEngine, Voice, VoiceEngine } from '../tts/types'
@@ -53,6 +54,13 @@ export interface Sources {
   speedFactor(engine: BufferEngine, voiceId: string): Promise<number>
 }
 
+/** The shared natural voice, as an export uses it. */
+export interface Loan {
+  engine: BufferEngine
+  /** Has to be called when the export is over, also after a failure. */
+  release(): void
+}
+
 /** One measurement can be spoiled by something else the computer is doing. */
 const SPEED_CHECKS = 3
 
@@ -68,8 +76,13 @@ export class Listening {
   #natural: BufferEngine
   #unmeasured = false
   #measuring: Promise<void> | null = null
-  /** Clips being made, which the engine is kept for. */
+  /** Seconds of work per second of speech, once measured. */
+  factor: number | null = null
+  /** Clips being made to listen to, and speed checks. The engine is kept for them, and exports wait for them. */
   #clips = 0
+  #whenQuiet: (() => void)[] = []
+  /** Exports that use the engine, which is kept for them too. */
+  #loans = new Map<Loan, (frac: number) => void>()
   #subscribers = new Set<() => void>()
   #attempt = 0
   #started = false
@@ -102,6 +115,7 @@ export class Listening {
     look()
     void system.ready().then(() => this.#update({ deviceVoices: system.voices(), searching: false }))
     natural.onProgress((frac) => {
+      this.#loans.forEach((cb) => cb(frac))
       if (this.state.natural === 'downloading') this.#update(frac < 1 ? { progress: frac } : { progress: 1, natural: 'starting' })
     })
     void this.#checkNatural()
@@ -184,14 +198,18 @@ export class Listening {
     const attempt = this.#attempt
     const { natural: engine, speedFactor } = this.#sources
     let slow = true
+    this.#clips++ // an export in between would make it look slow
     try {
       for (let i = 0; slow && i < SPEED_CHECKS; i++) {
-        slow = (await speedFactor(engine, voiceId)) > LIVE_OK_FACTOR
+        this.factor = await speedFactor(engine, voiceId)
+        slow = this.factor > LIVE_OK_FACTOR
         if (attempt !== this.#attempt) return true
       }
     } catch (e) {
       if (isNetwork(e as Error)) return false
       throw e
+    } finally {
+      this.#clipDone()
     }
     const useless = slow && (await this.#hasDeviceVoice())
     if (attempt !== this.#attempt) return true
@@ -214,14 +232,50 @@ export class Listening {
       }
       return await this.#sources.natural.synthesize(text, voiceId, signal)
     } finally {
-      this.#clips--
+      this.#clipDone()
       this.#letGo()
     }
   }
 
   /** Frees the memory of voices that are too slow, once nothing is being made with them. */
   #letGo() {
-    if (this.state.natural === 'slow' && !this.#clips) this.#sources.natural.dispose()
+    if (this.state.natural === 'slow' && !this.#clips && !this.#loans.size) this.#sources.natural.dispose()
+  }
+
+  #clipDone() {
+    if (--this.#clips) return
+    // Reading asks for its next clip as soon as it has this one.
+    void nextTask().then(() => {
+      if (!this.#clips) this.#whenQuiet.splice(0).forEach((go) => go())
+    })
+  }
+
+  /**
+   * Shares the engine with an export. It makes one clip at a time, so the clips of an export wait
+   * while one is needed to listen to. What the export downloads can be listened to as well.
+   */
+  lend(): Loan {
+    const { natural } = this.#sources
+    const loan: Loan = {
+      engine: {
+        ...natural,
+        onProgress: (cb) => void this.#loans.set(loan, cb),
+        ready: async () => {
+          await natural.ready()
+          if (this.state.natural === 'available' || this.state.natural === 'failed') void this.#getNatural('starting')
+        },
+        synthesize: async (text, voiceId, signal) => {
+          while (this.#clips) await unlessAborted(new Promise<void>((go) => this.#whenQuiet.push(go)), signal)
+          return natural.synthesize(text, voiceId, signal)
+        },
+      },
+      release: () => {
+        if (!this.#loans.delete(loan) || this.#loans.size || this.#clips) return
+        if (!['downloading', 'starting', 'ready'].includes(this.state.natural)) natural.dispose()
+      },
+    }
+    this.#loans.set(loan, () => {})
+    return loan
   }
 
   /** Whether there is a voice to read with instead, once the browser has had time to find them. */
@@ -248,16 +302,4 @@ export class Listening {
     const device = this.#deviceVoice(deviceVoices)
     return (prefer === 'natural' ? (natural ?? device) : (device ?? natural)) ?? null
   }
-}
-
-function unlessAborted(wait: Promise<void>, signal: AbortSignal) {
-  return new Promise<void>((resolve, reject) => {
-    if (signal.aborted) return reject(abortError())
-    const stop = () => reject(abortError())
-    signal.addEventListener('abort', stop, { once: true })
-    void wait.then(() => {
-      signal.removeEventListener('abort', stop)
-      resolve()
-    })
-  })
 }

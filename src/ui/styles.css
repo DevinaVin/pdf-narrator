@@ -561,7 +561,8 @@ button {
   font-weight: 550;
 }
 
-.player .quiet-button {
+.player .quiet-button,
+.export .quiet-button {
   min-height: 44px;
 }
 
@@ -574,6 +575,10 @@ button {
 
 .download progress {
   flex: 1 1 8rem;
+}
+
+.download progress,
+.export progress {
   height: 8px;
   border: 0;
   border-radius: 2px;
@@ -581,17 +586,20 @@ button {
   appearance: none;
 }
 
-.download progress::-webkit-progress-bar {
+.download progress::-webkit-progress-bar,
+.export progress::-webkit-progress-bar {
   border-radius: 2px;
   background: var(--line);
 }
 
-.download progress::-webkit-progress-value {
+.download progress::-webkit-progress-value,
+.export progress::-webkit-progress-value {
   border-radius: 2px;
   background: var(--accent);
 }
 
-.download progress::-moz-progress-bar {
+.download progress::-moz-progress-bar,
+.export progress::-moz-progress-bar {
   border-radius: 2px;
   background: var(--accent);
 }
@@ -628,11 +636,13 @@ button {
   background: var(--surface);
 }
 
-.picker h2 {
+.picker h2,
+.export h2 {
   font-size: 1.125rem;
 }
 
-.picker fieldset {
+.picker fieldset,
+.export fieldset {
   min-width: 0;
   margin: 0;
   padding: 0;
@@ -710,6 +720,104 @@ button {
   background: var(--highlight);
 }
 
+/* MP3 */
+
+.mp3-button {
+  font-variant-numeric: tabular-nums;
+}
+
+.export {
+  width: min(27rem, 100vw - 24px);
+  max-height: calc(100vh - 24px);
+  max-height: calc(100dvh - 24px);
+  padding: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--ink);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.export::backdrop {
+  background: rgb(10 20 18 / 0.5);
+}
+
+.export-content {
+  display: grid;
+  gap: 1rem;
+  padding: 0 1rem 1rem;
+  text-wrap: pretty;
+}
+
+.export .picker-top {
+  gap: 1rem;
+  margin-bottom: -0.5rem;
+}
+
+.export h2 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Takes the focus only from code, like the name of the document. */
+.export h2:focus {
+  outline: none;
+}
+
+.export .choice:has(:disabled) {
+  color: var(--ink-soft);
+  cursor: default;
+}
+
+.export-here {
+  display: block;
+}
+
+.export-here,
+.export-notes {
+  color: var(--ink-soft);
+}
+
+.export-notes {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.export-warning {
+  padding: 0.5rem 0.75rem;
+  border-left: 4px solid var(--highlight-word);
+  background: var(--desk);
+  font-weight: 550;
+}
+
+.export-progress progress {
+  display: block;
+  width: 100%;
+  margin-bottom: 0.5rem;
+}
+
+.export-progress p {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1rem;
+  justify-content: space-between;
+  font-variant-numeric: tabular-nums;
+}
+
+.export-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+a.solid-button {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
 .visually-hidden {
   position: absolute;
   width: 1px;
@@ -741,9 +849,12 @@ button {
     height: 52px;
   }
 
+  .wide-only,
   .speed-name,
   .voice-button-label {
     position: absolute;
+    width: 1px;
+    overflow: hidden;
     clip-path: inset(50%);
   }
 

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { Exporter } from './export/Exporter'
 import { isFake } from './fakeMode'
 import { Listening } from './player/listening'
 import { voiceSources } from './player/sources'
@@ -7,6 +8,7 @@ import { Bookmark } from './storage/bookmark'
 import { fileKey, loadSettings, saveSettings } from './storage/settings'
 import { isStart, loadDocText, PdfError, placeOf, textOf, type PdfErrorCode, type Position, type WordRef } from './text'
 import { DropZone, useFileDrop } from './ui/DropZone'
+import { Mp3Export } from './ui/ExportDialog'
 import { FileButton } from './ui/FileButton'
 import { Notice } from './ui/Notice'
 import { PdfView, type PdfViewHandle } from './ui/PdfView'
@@ -21,7 +23,9 @@ const NO_TEXT = "This PDF looks like a scanned image, so there's no text to read
 
 const { skipHeaders: savedSkipHeaders, ...voiceSettings } = loadSettings()
 /** Voice, speed and the natural voices, kept while documents come and go. */
-const listening = new Listening(voiceSources(), voiceSettings, saveSettings)
+const sources = voiceSources()
+const listening = new Listening(sources, voiceSettings, saveSettings)
+const exporter = new Exporter(listening, sources)
 
 /** `text` was made with the `skipHeaders` beside it. */
 type Opened = Awaited<ReturnType<typeof loadDocText>> & { id: number; name: string; skipHeaders: boolean; bookmark: Bookmark }
@@ -146,7 +150,8 @@ export function App() {
         <div className="top-bar">
           <h1 ref={name} tabIndex={-1} className="top-name" title={opened.name}>{opened.name}</h1>
           {status}
-          <FileButton className="quiet-button" onFile={open}>Open another</FileButton>
+          <Mp3Export exporter={exporter} listening={listening} voices={voices} doc={doc.text} pdfName={opened.name} position={position} />
+          <FileButton className="quiet-button" onFile={open}>Open<span className="wide-only"> another</span></FileButton>
         </div>
         {error && <Notice message={error} onDismiss={() => setError(null)} />}
       </header>

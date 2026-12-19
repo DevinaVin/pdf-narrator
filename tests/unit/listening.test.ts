@@ -423,3 +423,97 @@ describe('voiceProblem', () => {
     expect(voiceProblem(new Error('the graphics device was lost'), false)).toBe('The voice stopped working, so reading is paused at this sentence.')
   })
 })
+
+describe('lending the natural voice to an export', () => {
+  const { signal } = new AbortController()
+  const task = () => new Promise((r) => setTimeout(r))
+
+  it('lets reading go first', async () => {
+    const t = setup({ cached: true })
+    await settle()
+    await t.done()
+    const loan = t.listening.lend()
+    let finish = () => {}
+    const clip = { samples: new Float32Array(1), sampleRate: 1 }
+    t.natural.synthesize.mockImplementation((text) => (text === 'live' ? new Promise((r) => (finish = () => r(clip))) : Promise.resolve(clip)))
+    const live = t.listening.engineOf('af_heart') as typeof t.natural
+    const texts = () => t.natural.synthesize.mock.calls.map(([text]) => text)
+    const first = live.synthesize('live', 'af_heart', signal)
+    const exported = loan.engine.synthesize('export', 'af_heart', signal)
+    await task()
+    expect(texts()).toEqual(['live'])
+    // The next sentence to read is asked for as soon as the one before it is there.
+    const second = first.then(() => live.synthesize('live', 'af_heart', signal))
+    finish()
+    await task()
+    expect(texts()).toEqual(['live', 'live'])
+    finish()
+    await second
+    await exported
+    expect(texts()).toEqual(['live', 'live', 'export'])
+  })
+
+  it('stops waiting when the export is cancelled', async () => {
+    const t = setup({ cached: true })
+    await settle()
+    await t.done()
+    t.natural.synthesize.mockReturnValue(new Promise(() => {}))
+    void (t.listening.engineOf('af_heart') as typeof t.natural).synthesize('live', 'af_heart', signal)
+    const stop = new AbortController()
+    const exported = t.listening.lend().engine.synthesize('export', 'af_heart', stop.signal)
+    stop.abort()
+    await expect(exported).rejects.toMatchObject({ name: 'AbortError' })
+  })
+
+  it('keeps voices that are too slow for reading until the export is done', async () => {
+    const t = setup({ cached: true, settings: { slow: true } })
+    await settle()
+    expect(t.now().natural).toBe('slow')
+    const loan = t.listening.lend()
+    const ready = loan.engine.ready()
+    await t.done()
+    await ready
+    expect(t.now().natural).toBe('slow')
+    expect(t.natural.dispose).not.toHaveBeenCalled()
+    loan.release()
+    loan.release()
+    expect(t.natural.dispose).toHaveBeenCalledTimes(1)
+  })
+
+  it('offers voices that an export downloaded for reading too, and keeps them', async () => {
+    const t = setup({ settings: { prefer: 'device' } })
+    await settle()
+    const loan = t.listening.lend()
+    const seen = vi.fn()
+    loan.engine.onProgress(seen)
+    const ready = loan.engine.ready()
+    t.progress(0.5)
+    expect(seen).toHaveBeenCalledWith(0.5)
+    await t.done()
+    await ready
+    await t.done()
+    expect(t.now()).toMatchObject({ natural: 'ready', voiceId: 'sam' })
+    expect(t.listening.factor).toBe(0.1)
+    loan.release()
+    t.progress(0.6)
+    expect(seen).toHaveBeenCalledTimes(1)
+    expect(t.natural.dispose).not.toHaveBeenCalled()
+  })
+
+  it('stops a download that only the export wanted', async () => {
+    const t = setup()
+    await settle()
+    const loan = t.listening.lend()
+    const ready = loan.engine.ready()
+    loan.release()
+    await expect(ready).rejects.toMatchObject({ name: 'AbortError' })
+    expect(t.now().natural).toBe('available')
+
+    t.natural.dispose.mockClear()
+    const other = t.listening.lend()
+    other.engine.ready().catch(() => {})
+    t.listening.download()
+    other.release()
+    expect(t.natural.dispose).not.toHaveBeenCalled() // the reader wants it as well now
+  })
+})
