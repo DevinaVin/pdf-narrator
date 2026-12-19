@@ -22,6 +22,8 @@ jobs:
           node-version: 20
           cache: npm
       - run: npm ci
+        env:
+          ONNXRUNTIME_NODE_INSTALL_CUDA: skip # hundreds of megabytes for graphics cards, never used here
       - run: npm test
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e

@@ -22,7 +22,8 @@ export type VoiceEngine =
   | {
       kind: 'buffer'
       voices(): Voice[]
-      ready(): Promise<void>
+      /** After a crash, a model that is no longer on the device is downloaded again only if `agreed`. */
+      ready(agreed?: boolean): Promise<void>
       /** Adds a listener for how much is downloaded, from 0 to 1. A retry starts again from 0. */
       onProgress(cb: (frac: number) => void): void
       /** Text with nothing to pronounce, such as "…", gives a short silence. */

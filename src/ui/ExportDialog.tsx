@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import type { Exporter, ExportState, Plan } from '../export/Exporter'
+import type { Exporter, ExportRequest, ExportState, Plan } from '../export/Exporter'
 import { exportVoice, fileNameFor, fileSize, megabytes, modelPlace, timeText } from '../export/facts'
 import type { Listening, ListeningState } from '../player/listening'
 import { SECS_PER_CHAR, spokenFrom, startFrom } from '../player/timeline'
 import { isStart, type DocText, type Position } from '../text'
 import { MODEL_MB, VOICE_MB } from '../tts/kokoroModel'
+import { KOKORO_VOICES } from '../tts/voices'
 
 const LONG_SECS = 600
 
@@ -62,7 +63,9 @@ function Progress({ state }: { state: ExportState }) {
 function ExportDialog(props: Props & { state: ExportState; onClose: () => void }) {
   const { state, exporter, onClose } = props
   const { again } = state
-  const subject = again ? { doc: again.doc, pdfName: again.pdfName, position: again.from } : props
+  const subject = again
+    ? { doc: again.doc, pdfName: again.pdfName, position: again.from ?? (again.doc === props.doc ? props.position : null) }
+    : props
   const dialog = useRef<HTMLDialogElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const { step, fileName } = state
@@ -94,7 +97,7 @@ function ExportDialog(props: Props & { state: ExportState; onClose: () => void }
           <button type="button" className="quiet-button" onClick={onClose}>Close</button>
         </div>
         <Progress state={state} />
-        {step === 'idle' && <Setup {...props} {...subject} startHere={!!again?.from} />}
+        {step === 'idle' && <Setup {...props} {...subject} again={again} />}
         {(step === 'loading' || step === 'making') && <Running state={state} onCancel={() => exporter.cancel()} />}
         {step === 'done' && (
           <>
@@ -119,12 +122,14 @@ function ExportDialog(props: Props & { state: ExportState; onClose: () => void }
   )
 }
 
-function Setup({ exporter, listening, voices, doc, pdfName, position, startHere }: Props & { startHere: boolean }) {
+function Setup({ exporter, listening, voices, doc, pdfName, position, again }: Props & { again: ExportRequest | null }) {
   const here = useMemo(() => (position && !isStart(doc, position) ? startFrom(doc, position) : null), [doc, position])
-  const [fromHere, setFromHere] = useState(startHere)
+  const [fromHere, setFromHere] = useState(!!again?.from)
   const from = fromHere ? here : null
   const parts = useMemo(() => spokenFrom(doc, from), [doc, from])
 
+  /** For this MP3 only: what is listened to stays as it is. */
+  const [voiceId, setVoiceId] = useState(again?.voiceId ?? null)
   const [plan, setPlan] = useState<Plan | null>(null)
   const { natural, rate, slow } = voices
   useEffect(() => {
@@ -138,7 +143,7 @@ function Setup({ exporter, listening, voices, doc, pdfName, position, startHere 
 
   const { mode } = plan
   const model = modelPlace(plan, natural)
-  const voice = exportVoice(listening.settings)
+  const voice = KOKORO_VOICES.find((v) => v.id === voiceId) ?? exportVoice(listening.settings)
   const voiceName = voice.label.split(',')[0]
   const deviceVoice = voices.deviceVoices.some((v) => v.id === voices.voiceId)
   const chars = parts.reduce((sum, { text }) => sum + text.length, 0)
@@ -165,9 +170,13 @@ function Setup({ exporter, listening, voices, doc, pdfName, position, startHere 
       <p>Takes {timeText(work)} to make. The file will be {size}.</p>
       {work > LONG_SECS && <p className="export-warning">This will take more than 10 minutes. Keep this tab open until it is done.</p>}
       <div className="export-notes">
-        {deviceVoice
-          ? <p>Device voices can't be saved to a file, so the MP3 uses the {voiceName} voice.</p>
-          : <p>Voice: {voice.label}</p>}
+        <label className="export-voice">
+          Voice
+          <select value={voice.id} onChange={(e) => setVoiceId(e.target.value)}>
+            {KOKORO_VOICES.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+          </select>
+        </label>
+        {deviceVoice && <p>Device voices can't be saved to a file, so the MP3 uses the {voiceName} voice.</p>}
         {rate !== 1 && <p>The MP3 is made at normal speed (1×). Your music or podcast app can play it faster or slower.</p>}
         {model === 'coming' && <p>The natural voices are being downloaded: {megabytesOf(voices.progress, mode)}. The MP3 starts when they are here.</p>}
         {model === 'here' && !plan.voices.includes(voice.id) && <p>The {voiceName} voice has to be downloaded first. That is about {VOICE_MB} MB, one time.</p>}

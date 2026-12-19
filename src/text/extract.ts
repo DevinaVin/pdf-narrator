@@ -36,7 +36,9 @@ export async function extractPages(
 ): Promise<{ doc: PDFDocumentProxy; pages: RawPage[] }> {
   opts.signal?.throwIfAborted()
   // pdf.js may detach the buffer it is given; callers still need their bytes.
-  const task = pdfjs.getDocument({ ...assetUrls, data: new Uint8Array(data.slice(0)), password: opts.password, verbosity: 0 })
+  const task = pdfjs.getDocument({ ...assetUrls, data: new Uint8Array(data.slice(0)), password: opts.password, verbosity: 0,
+    isEvalSupported: false, // no code is ever made from what is in a PDF
+  })
   let doc: PDFDocumentProxy
   try {
     doc = await task.promise

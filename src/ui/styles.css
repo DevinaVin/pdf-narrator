@@ -566,6 +566,28 @@ button {
   min-height: 44px;
 }
 
+@media (pointer: coarse) {
+  .top .quiet-button {
+    min-height: 44px;
+  }
+}
+
+.export-voice {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.export-voice select {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 0.5rem;
+  border: 1px solid var(--ink-soft);
+  border-radius: 6px;
+  color: var(--ink);
+  background: var(--surface);
+  font: inherit;
+}
+
 .download {
   display: flex;
   flex-wrap: wrap;

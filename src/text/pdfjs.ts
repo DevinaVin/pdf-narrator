@@ -2,7 +2,7 @@
 // JavaScript features, which many current browsers lack. It also runs in Node, for the tests.
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs'
 
-/** Where pdf.js finds the files it needs for some PDFs (see pdfjsAssets in vite.config.ts). */
+/** Where pdf.js finds the files it needs for some PDFs (see libraryFiles in vite.config.ts). */
 export let assetUrls: { cMapUrl?: string; iccUrl?: string; standardFontDataUrl?: string; wasmUrl?: string } = {}
 
 if (typeof document !== 'undefined') {

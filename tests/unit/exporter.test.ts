@@ -272,6 +272,8 @@ describe('what the dialog says', () => {
     expect(exportProblem(new DOMException('Quota exceeded', 'QuotaExceededError'), 'loading')).toContain('storage')
     expect(exportProblem(aborted(), 'loading')).toContain('was stopped')
     expect(exportProblem(new Error('no backend'), 'loading')).toContain("couldn't start")
+    expect(exportProblem(new TypeError('Failed to fetch dynamically imported module: /exportDoc-1.js'), 'loading')).toContain('reload the page')
+    expect(exportProblem(new TypeError('Importing a module script failed.'), 'loading')).toContain('reload the page')
     expect(exportProblem(new Error('odd'), 'making')).toContain('sentence')
   })
 })

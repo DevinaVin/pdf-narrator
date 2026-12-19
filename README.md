@@ -22,7 +22,7 @@ It reads PDFs that contain text. Scanned pages, which are pictures of text, aren
 | | Listening | Making an MP3 |
 |---|---|---|
 | Computer whose browser supports WebGPU | Natural voices, after one 326 MB download | The same natural voices |
-| Phone, tablet or other computer | The voices on the device | A natural voice, after one 92 MB download. Slow: a long PDF can take hours |
+| Phone, tablet or other computer | The voices on the device | A natural voice of your choice, after one 92 MB download. Slow: a long PDF can take hours |
 
 The app asks before downloading a voice model. For a long PDF, make the MP3 on a computer and send it to your phone.
 
@@ -51,7 +51,7 @@ The code is in `src/`: `text` (PDF to sentences), `tts` (voices), `player`, `exp
 
 ## Run it yourself
 
-You need Node 20 or newer.
+You need Node 20.19 or newer in version 20, or 22.12 and later.
 
 ```bash
 npm install

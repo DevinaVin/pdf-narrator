@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { ModelGoneError } from '../../src/tts/kokoroEngine'
 import { Listening, type Settings } from '../../src/player/listening'
 import { voiceProblem } from '../../src/player/problems'
 import type { Voice } from '../../src/tts/types'
@@ -486,6 +487,28 @@ describe('lending the natural voice to an export', () => {
     expect(t.made).toEqual([PIECES[0], 'live'])
     await exported
     expect(t.made).toEqual([PIECES[0], 'live', ...PIECES.slice(1)])
+  })
+
+  it('waits before each piece, not only before the first', async () => {
+    const t = await oneAtATime(5)
+    const exported = t.listening.lend().engine.synthesize(LONG, 'af_heart', signal)
+    await task()
+    const next = t.live.synthesize('live 1', 'af_heart', signal).then(() => t.live.synthesize('live 2', 'af_heart', signal))
+    await Promise.all([next, exported])
+    expect(t.made).toEqual([PIECES[0], 'live 1', 'live 2', ...PIECES.slice(1)])
+  })
+
+  it('offers the download again when the model was lost, instead of fetching it', async () => {
+    const t = setup({ cached: true, voices: [] })
+    await settle()
+    await t.done()
+    expect(t.now()).toMatchObject({ natural: 'ready', voiceId: 'af_heart' })
+    t.natural.ready.mockRejectedValue(new ModelGoneError())
+    await expect((t.listening.engineOf('af_heart') as typeof t.natural).ready()).rejects.toThrow(ModelGoneError)
+    expect(t.now()).toMatchObject({ natural: 'available', voiceId: null, naturalVoices: [] })
+    t.natural.ready.mockClear()
+    t.listening.download()
+    expect(t.natural.ready).toHaveBeenCalledWith(true)
   })
 
   it('finishes while somebody goes on listening', async () => {

@@ -1,6 +1,7 @@
 import { nextTask } from '../nextTask'
 import { unlessAborted } from '../tts/abort'
 import { joinSpeech } from '../tts/speech'
+import { ModelGoneError } from '../tts/kokoroEngine'
 import { LIVE_OK_FACTOR } from '../tts/speedCheck'
 import type { SystemEngine } from '../tts/systemEngine'
 import type { BufferEngine, Clip, Voice, VoiceEngine } from '../tts/types'
@@ -94,7 +95,7 @@ export class Listening {
   constructor(sources: Sources, settings: Partial<Settings> = {}, save: (change: SettingsChange) => void = () => {}) {
     this.#sources = sources
     this.#save = save
-    this.#natural = { ...sources.natural, synthesize: (...args) => this.#synthesize(...args) }
+    this.#natural = { ...sources.natural, ready: () => this.#ready(), synthesize: (...args) => this.#synthesize(...args) }
     this.#settings = { ...DEFAULT_SETTINGS, ...settings }
     this.state.rate = this.#settings.rate
   }
@@ -179,7 +180,7 @@ export class Listening {
     this.#measuring = null
     this.#update({ natural, progress: 0, problem: null })
     try {
-      await engine.ready()
+      await engine.ready(natural === 'downloading')
       if (attempt !== this.#attempt) return
       this.#update({ natural: 'starting' })
       const { naturalId } = this.#settings
@@ -222,6 +223,16 @@ export class Listening {
     this.#update(useless ? { natural: 'slow', slow, naturalVoices: [] } : { natural: 'ready', slow, naturalVoices: engine.voices() })
     this.#letGo()
     return true
+  }
+
+  /** Also starts the voices again after a crash. If that needs a download, they have to be asked for anew. */
+  async #ready(agreed = false) {
+    try {
+      await this.#sources.natural.ready(agreed)
+    } catch (e) {
+      if (e instanceof ModelGoneError) this.#update({ natural: 'available', naturalVoices: [] })
+      throw e
+    }
   }
 
   /** Makes a clip, after the speed check if that had to wait for a voice to be played. */
@@ -270,8 +281,8 @@ export class Listening {
       engine: {
         ...natural,
         onProgress: (cb) => void this.#loans.set(loan, cb),
-        ready: async () => {
-          await natural.ready()
+        ready: async (agreed) => {
+          await this.#ready(agreed)
           if (this.state.natural === 'available' || this.state.natural === 'failed') void this.#getNatural('starting')
         },
         synthesize: async (text, voiceId, signal) => {

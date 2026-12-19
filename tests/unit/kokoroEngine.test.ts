@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cachedVoices, createKokoroEngine, isPhoneOrTablet, modelCached, naturalLiveSupported } from '../../src/tts/kokoroEngine'
+import { cachedVoices, createKokoroEngine, isPhoneOrTablet, ModelGoneError, modelCached, naturalLiveSupported } from '../../src/tts/kokoroEngine'
 
 class FakeWorker {
   static all: FakeWorker[] = []
@@ -15,6 +15,8 @@ class FakeWorker {
   get texts() { return this.sent.filter((m) => m.type === 'speak').map((m) => m.text) }
 }
 const worker = () => FakeWorker.all.at(-1)!
+const workers = (n: number) => vi.waitFor(() => expect(FakeWorker.all).toHaveLength(n))
+const modelIsHere = () => vi.stubGlobal('caches', { has: async () => true, open: async () => ({ match: async () => new Response('x') }) })
 const { signal } = new AbortController()
 const aborted = expect.objectContaining({ name: 'AbortError' })
 
@@ -161,6 +163,7 @@ describe('synthesize', () => {
     ['a lost graphics device', () => worker().emit({ type: 'crashed', message: 'The graphics device was lost' })],
     ['a crashed worker', () => worker().onerror!({ message: 'boom', preventDefault() {} })],
   ])('rejects everything after %s and works again after ready()', async (_, crash) => {
+    modelIsHere()
     const engine = await started()
     const calls = ['a', 'b'].map((t) => engine.synthesize(t, 'af_heart', signal))
     crash()
@@ -168,11 +171,34 @@ describe('synthesize', () => {
     expect(worker().terminated).toBe(true)
     await expect(engine.synthesize('c', 'af_heart', signal)).rejects.toThrow('not been loaded')
     const ready = engine.ready()
+    expect(engine.ready()).toBe(ready)
+    await workers(2)
     worker().emit({ type: 'ready', voiceIds: ['af_heart'] })
     await ready
     const clip = engine.synthesize('d', 'af_heart', signal)
     worker().clip(4)
     expect((await clip).samples[0]).toBe(4)
+  })
+
+  it('does not download the model again after a crash, unless the reader agreed to it', async () => {
+    const engine = await started()
+    worker().emit({ type: 'crashed', message: 'The graphics device was lost' })
+    await expect(engine.ready()).rejects.toThrow(ModelGoneError)
+    expect(FakeWorker.all).toHaveLength(1)
+    void engine.ready(true)
+    expect(FakeWorker.all).toHaveLength(2)
+    worker().emit({ type: 'ready', voiceIds: ['af_heart'] })
+    await engine.ready()
+  })
+
+  it('starts nothing when it is disposed of while looking for the model', async () => {
+    modelIsHere()
+    const engine = await started()
+    worker().emit({ type: 'crashed', message: 'The graphics device was lost' })
+    const ready = engine.ready()
+    engine.dispose()
+    await expect(ready).rejects.toEqual(aborted)
+    expect(FakeWorker.all).toHaveLength(1)
   })
 })
 

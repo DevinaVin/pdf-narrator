@@ -9,6 +9,7 @@ const openDialog = async (page: Page) => {
   await button(page, 'Download MP3').click()
   await expect(dialog(page)).toBeVisible()
 }
+const voiceOf = (page: Page) => dialog(page).getByRole('combobox', { name: 'Voice' })
 const makeMp3 = (page: Page) => dialog(page).getByRole('button', { name: /make MP3$/i })
 const mp3Button = (page: Page) => page.getByRole('button', { name: /^(MP3 \d+%|Preparing MP3)$/ })
 const openLong = async (page: Page, pages: number, name = 'long.pdf') => {
@@ -35,7 +36,7 @@ test('saves the whole document, with the name of the PDF', async ({ page }) => {
   await openNotes(page)
   await openDialog(page)
   await expect(dialog(page)).toContainText('Takes less than a minute to make. The file will be less than 1 MB.')
-  await expect(dialog(page)).toContainText('Voice: Heart, warm')
+  await expect(voiceOf(page)).toHaveValue('af_heart')
   await expect(dialog(page)).not.toContainText(/normal speed|downloaded first|Device voices|10 minutes/)
   const { name, bytes, secs } = await download(page)
   expect(name).toBe('notes.mp3')
@@ -199,6 +200,19 @@ test('trying again after the download was cancelled elsewhere asks before downlo
   await button(page, 'Cancel').click()
 })
 
+test('trying again for the whole document still offers the place of the reader', async ({ page }) => {
+  const { fail } = await openWithDevice(page)
+  fail()
+  await clickWord(page, 0, 0, 'Biology notes cover how living things grow and', 'cover')
+  await openDialog(page)
+  await voiceOf(page).selectOption('bf_emma')
+  await makeMp3(page).click()
+  await button(page, 'Try again').click()
+  await expect(page.getByRole('radio', { name: 'Whole document' })).toBeChecked()
+  await expect(page.getByRole('radio', { name: /^From current position/ })).toBeEnabled()
+  await expect(voiceOf(page)).toHaveValue('bf_emma')
+})
+
 test('trying again is about the document that failed, not the one that is open now', async ({ page }) => {
   const { fail } = await openWithDevice(page)
   fail()
@@ -263,6 +277,36 @@ test.describe('on a phone', () => {
     expect(asked).toEqual([])
   })
 
+  test('offers the natural voices for the MP3, where they cannot be listened to', async ({ page }) => {
+    await savedModel(page, ['af_heart', 'bm_george'])
+    await page.addInitScript(() => {
+      const w = window as unknown as { __voicesUsed: string[]; Worker: typeof Worker }
+      w.__voicesUsed = []
+      const Stub = w.Worker
+      w.Worker = function (url: string | URL, options?: WorkerOptions) {
+        const worker = new Stub(url, options)
+        const post = worker.postMessage
+        worker.postMessage = (m: { type: string; voiceId: string }) => {
+          if (m.type === 'speak') w.__voicesUsed.push(m.voiceId)
+          post.call(worker, m)
+        }
+        return worker
+      } as unknown as typeof Worker
+    })
+    await openWithDevice(page)
+    await openDialog(page)
+    await voiceOf(page).selectOption({ label: 'George, steady (UK, male)' })
+    await expect(dialog(page)).toContainText('so the MP3 uses the George voice.')
+    const file = page.waitForEvent('download')
+    await makeMp3(page).click()
+    await finishLoading(page)
+    await file
+    expect([...new Set(await page.evaluate(() => (window as unknown as { __voicesUsed: string[] }).__voicesUsed))]).toEqual(['bm_george'])
+    await button(page, 'Make another MP3').click()
+    await button(page, 'Close').click()
+    await expect(page.locator('.voice-button')).toContainText('Samantha') // what is listened to stays as it was
+  })
+
   test('warns about a long export, and asks before the small model is downloaded', async ({ page }) => {
     const { asked } = await openWithDevice(page)
     await openLong(page, 200)
@@ -278,6 +322,7 @@ test.describe('on a phone', () => {
     await openNotes(page)
     await expect(button(page, 'Download MP3')).toBeInViewport({ ratio: 1 })
     await expect(button(page, 'Open another')).toBeInViewport({ ratio: 1 })
+    for (const name of ['Download MP3', 'Open another']) expect((await button(page, name).boundingBox())!.height).toBeGreaterThanOrEqual(44)
     expect((await page.getByRole('heading', { name: 'notes.pdf' }).boundingBox())!.width).toBeGreaterThan(70)
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375)
   })

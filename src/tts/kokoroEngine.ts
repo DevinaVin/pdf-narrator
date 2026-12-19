@@ -3,7 +3,12 @@ import { KOKORO_MODEL, MODEL_MB, type FromWorker, type KokoroMode, type ToWorker
 import type { BufferEngine, Clip } from './types'
 import { KOKORO_VOICES } from './voices'
 
-export { MODEL_MB, type KokoroMode }
+/** The voice crashed, and its model could not be kept on this device. Getting it again is up to the reader. */
+export class ModelGoneError extends Error {
+  constructor() {
+    super('The natural voice stopped, and its model is gone')
+  }
+}
 
 interface Job {
   text: string
@@ -14,7 +19,7 @@ interface Job {
 
 /**
  * The natural voice, running in a worker. Nothing is loaded until `ready()` is called, and calling
- * it again after a failure, a crash or `dispose()` starts afresh.
+ * it again after a failure, a crash or `dispose()` starts afresh. See `ModelGoneError` for a crash.
  */
 export function createKokoroEngine(mode: KokoroMode): BufferEngine & { dispose(): void } {
   const listeners = new Set<(frac: number) => void>()
@@ -23,6 +28,7 @@ export function createKokoroEngine(mode: KokoroMode): BufferEngine & { dispose()
   let loading: Promise<void> | null = null
   let rejectLoading = (_: Error) => {}
   let loaded = false
+  let crashed = false // after it was loaded
   let queue: Job[] = []
   let running: Job | null = null // stays set after an abort, until the worker is free again
 
@@ -46,10 +52,28 @@ export function createKokoroEngine(mode: KokoroMode): BufferEngine & { dispose()
     for (const job of jobs) job.reject(error)
   }
 
+  function restart(): Promise<void> {
+    const current: Promise<void> = modelCached(mode).then((here) => {
+      if (loading !== current) throw abortError() // disposed of meanwhile
+      crashed = false
+      try {
+        if (!here) throw new ModelGoneError()
+        return start()
+      } catch (e) {
+        stop(e as Error)
+        throw e
+      }
+    })
+    return current
+  }
+
   function start() {
     const current = (worker = new Worker(new URL('./kokoro.worker.ts', import.meta.url), { type: 'module' }))
     const track = trackDownload(mode, (frac) => listeners.forEach((cb) => cb(frac)))
-    const crashed = (why: string) => stop(new Error(`The natural voice stopped: ${why}`))
+    const crash = (why: string) => {
+      crashed = loaded
+      stop(new Error(`The natural voice stopped: ${why}`))
+    }
     return new Promise<void>((resolve, reject) => {
       rejectLoading = reject
       current.onmessage = ({ data }: MessageEvent<FromWorker>) => {
@@ -65,7 +89,7 @@ export function createKokoroEngine(mode: KokoroMode): BufferEngine & { dispose()
           case 'failed':
             return stop(new Error(`The natural voice could not be loaded: ${data.message}`))
           case 'crashed':
-            return crashed(data.message)
+            return crash(data.message)
         }
         const job = running
         running = null
@@ -75,7 +99,7 @@ export function createKokoroEngine(mode: KokoroMode): BufferEngine & { dispose()
       }
       current.onerror = (e) => {
         e.preventDefault()
-        if (current === worker) crashed(e.message || 'its program could not be started')
+        if (current === worker) crash(e.message || 'its program could not be started')
       }
       send({ type: 'load', mode })
     })
@@ -84,9 +108,9 @@ export function createKokoroEngine(mode: KokoroMode): BufferEngine & { dispose()
   return {
     kind: 'buffer',
     voices: () => voices,
-    ready() {
+    ready(agreed = false) {
       try {
-        return (loading ??= start())
+        return (loading ??= crashed && !agreed ? restart() : start())
       } catch (e) {
         return Promise.reject(new Error(`The natural voice could not be loaded: ${(e as Error).message}`))
       }
@@ -114,7 +138,10 @@ export function createKokoroEngine(mode: KokoroMode): BufferEngine & { dispose()
       })
     },
     /** Frees the model's memory, and cancels a download and all speech in progress. */
-    dispose: () => stop(abortError()),
+    dispose() {
+      crashed = false
+      stop(abortError())
+    },
   }
 }
 

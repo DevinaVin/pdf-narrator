@@ -142,7 +142,7 @@ export class Exporter {
       release = voice.release
       const { engine } = voice
       engine.onProgress((fraction) => this.state.step === 'loading' && set({ fraction }))
-      const [{ exportDoc }] = await unlessAborted(Promise.all([import('./exportDoc'), engine.ready()]), signal)
+      const [{ exportDoc }] = await unlessAborted(Promise.all([import('./exportDoc'), engine.ready(model !== 'here')]), signal)
 
       const { measure, left } = this.#measure(doc, from, mode, () => voice.waited)
       set({ step: 'making', ...left(0) })
