@@ -15,6 +15,8 @@ const DRAG_PX = 4
 export interface PdfViewHandle {
   /** Scrolls to what is being read, and keeps following it even if the reader has just scrolled away. */
   follow(): void
+  /** Index of the page in the middle of the window. */
+  pageInView(): number
 }
 
 interface Props {
@@ -111,6 +113,11 @@ export function PdfView({ ref, doc, pdf, pages, current, onWordClick }: Props) {
     follow() {
       follower.current!.resume()
       keepInView()
+    },
+    pageInView() {
+      const middle = window.innerHeight / 2
+      const at = [...root.current!.children].findIndex((el) => el.getBoundingClientRect().bottom > middle)
+      return Math.max(0, at)
     },
   }), [keepInView])
 

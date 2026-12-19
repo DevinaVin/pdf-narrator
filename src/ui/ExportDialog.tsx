@@ -16,11 +16,13 @@ interface Props {
   doc: DocText
   pdfName: string
   position: Position | null
+  /** Text is still being added to the document. */
+  unfinished?: boolean
 }
 
 /** The button that makes an MP3, and its dialog. While an MP3 is being made the button shows how far it is, with the dialog closed too. */
 export function Mp3Export(props: Props) {
-  const { exporter, doc } = props
+  const { exporter, doc, unfinished } = props
   const state = useSyncExternalStore(exporter.subscribe, () => exporter.state)
   const [open, setOpen] = useState(false)
   const { step } = state
@@ -32,7 +34,7 @@ export function Mp3Export(props: Props) {
   if (!doc.sentences.length && step === 'idle' && !open) return null
   return (
     <>
-      <button type="button" className="quiet-button mp3-button" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+      <button type="button" className="quiet-button mp3-button" aria-haspopup="dialog" disabled={unfinished && step === 'idle'} onClick={() => setOpen(true)}>
         {step === 'idle' && 'Download MP3'}
         {step === 'loading' && 'Preparing MP3'}
         {step === 'making' && `MP3 ${percent(state)}%`}

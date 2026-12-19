@@ -10,14 +10,16 @@ export interface RawItem { str: string; x: number; y: number; h: number; w: numb
  * included, so `item` indexes line up with the TextItems of `textContent`.
  * `bottom` is the viewBox's lower y (0 when omitted); `width` and `height`
  * are the viewBox size in displayed orientation; `width` is always set by `extractPages`.
+ * `pending` means that its text is still being recognised from a picture, and `scanned` that it was.
  */
-export interface RawPage { index: number; width?: number; height: number; bottom?: number; items: RawItem[]; textContent?: TextContent } // index 0-based
+export interface RawPage { index: number; width?: number; height: number; bottom?: number; items: RawItem[]; textContent?: TextContent; pending?: boolean; scanned?: boolean } // index 0-based
 export interface Ref { page: number; item: number; start: number; end: number } // offsets in RawItem.str
 /** A place in the file: a character of a text item. */
 export interface WordRef { page: number; item: number; offset: number }
 export interface Word { spoken: string; refs: Ref[] }       // >1 ref when dehyphenated across lines or split across items
 export interface Sentence { words: Word[]; paragraphEnd: boolean }
-export interface DocText { sentences: Sentence[]; pageCount: number; skippedLines: number }
+/** `firstPending` is the first page whose text is not known yet, if there is one. */
+export interface DocText { sentences: Sentence[]; pageCount: number; skippedLines: number; firstPending?: number }
 /** Sentence index, and the index of a word in it. The player sends `w: -1` for a sentence read as a whole, with no word to mark. */
 export interface Position { s: number; w: number }
 

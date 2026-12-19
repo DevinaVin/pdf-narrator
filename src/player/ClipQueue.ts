@@ -29,7 +29,7 @@ interface Job extends Clip {
  */
 export class ClipQueue {
   /** Lengths of the whole sentences made in this voice, with their pause. */
-  readonly durations = new Map<number, number>()
+  durations = new Map<number, number>()
   #doc: DocText
   #voice: { engine: BufferEngine; id: string } | null = null
   #clips = new Map<string, Job>()
@@ -45,6 +45,36 @@ export class ClipQueue {
     this.#voice = voice
     this.durations.clear() // another voice takes another time
     this.#dropAll((clip) => clip !== playing)
+  }
+
+  /** Goes on with another text of the same file. `move` finds a place in it; what is spoken differently there is let go. */
+  setDoc(doc: DocText, move: (p: Position) => Position | null) {
+    const before = this.#doc
+    const same = (p: Position) => {
+      const to = move(p)
+      return to && textFrom(doc, to) === textFrom(before, p) ? to : null
+    }
+    const durations = new Map<number, number>()
+    for (const [s, secs] of this.durations) {
+      const to = same({ s, w: -1 })
+      if (to && to.w < 0) durations.set(to.s, secs)
+    }
+    this.durations = durations
+    const kept = new Map<string, Job>()
+    for (const clip of [...this.#clips.values()]) {
+      const to = same(clip)
+      if (!to) {
+        this.#drop(clip, abortError())
+        continue
+      }
+      clip.s = to.s
+      clip.w = to.w > 0 && secsBefore(doc, to) > 0 ? to.w : -1
+      clip.key = `${clip.voiceId} ${clip.s}:${clip.w}`
+      kept.set(clip.key, clip)
+    }
+    this.#clips = kept
+    this.#doc = doc
+    this.#next()
   }
 
   /** The clip for a position. If it is not there yet it goes before anything else, and whatever else is not finished is given up. */

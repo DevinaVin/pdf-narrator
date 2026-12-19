@@ -7,8 +7,11 @@ import { Player, type PlayerState } from './Player'
 import { voiceProblem } from './problems'
 
 interface OpenFile { name: string; bookmark: Bookmark }
-/** An open file and what is read of it. When only the text changes, reading keeps its place. */
-interface Doc { file: OpenFile; text: DocText }
+/**
+ * An open file and what is read of it. When only the text changes, reading keeps its place.
+ * With the same `reading`, text was only added: then it doesn't even stop.
+ */
+interface Doc { file: OpenFile; text: DocText; reading: unknown }
 
 /** Connects a Player to React: one for each open document, following the chosen voice and speed. */
 export function useReader(doc: Doc | null, listening: Listening, voices: ListeningState) {
@@ -34,8 +37,13 @@ export function useReader(doc: Doc | null, listening: Listening, voices: Listeni
     latest.current = { doc, voiceId, rate, player, position, pastEnd, searching }
   })
 
+  /** The document as the player knows it. */
+  const known = useRef<Doc | null>(null)
+  const moved = useRef<((p: Position | null) => void) | null>(null)
+  const reading = doc?.reading
   const readable = !!doc?.text.sentences.length && voiceId !== null
   useEffect(() => {
+    const { doc } = latest.current
     if (doc && !doc.text.sentences.length) { // not a wait for a voice: no sound later without being asked again
       waiting.current = null
       setStatus(null)
@@ -47,14 +55,17 @@ export function useReader(doc: Doc | null, listening: Listening, voices: Listeni
     })
     const on = <T,>(type: string, fn: (detail: T) => void) => next.addEventListener(type, (e) => fn((e as CustomEvent<T>).detail))
     const { bookmark } = doc.file
+    known.current = doc
     let place: Position | null = null
     let now: PlayerState = 'paused'
+    moved.current = (p) => (place &&= p)
     const isActive = () => now === 'playing' || now === 'loading'
     const remember = () => {
-      if (place && now === 'playing') bookmark.save(isStart(doc.text, place) ? null : refOf(doc.text, place))
+      const { text } = known.current!
+      if (place && now === 'playing') bookmark.save(isStart(text, place) ? null : refOf(text, place))
     }
     on<Position>('position', (position) => {
-      setAt({ doc, position })
+      setAt({ doc: known.current!, position })
       place = position
       remember()
     })
@@ -85,7 +96,7 @@ export function useReader(doc: Doc | null, listening: Listening, voices: Listeni
     return () => {
       window.removeEventListener('pagehide', leave)
       const { current } = latest
-      if (current.doc !== doc && current.doc?.file === doc.file) { // the same file with another text
+      if (current.doc?.reading !== doc.reading && current.doc?.file === doc.file) { // the same file with another text
         if (isActive()) waiting.current = doc.file
         if (now === 'ended') setAt((current.position = null)) // playing then starts at the beginning, as before
       }
@@ -94,7 +105,16 @@ export function useReader(doc: Doc | null, listening: Listening, voices: Listeni
       setStatus(null)
       setProblem(null)
     }
-  }, [doc, readable, listening])
+  }, [reading, readable, listening])
+
+  const text = doc?.text
+  useEffect(() => {
+    const { doc, position } = latest.current
+    if (!player || !doc || known.current?.file !== doc.file || known.current.text === doc.text) return
+    known.current = doc
+    moved.current?.(position)
+    player.setDoc(doc.text)
+  }, [player, text])
 
   useEffect(() => {
     if (voiceId !== null) player?.setVoice(voiceId, listening.engineOf(voiceId))

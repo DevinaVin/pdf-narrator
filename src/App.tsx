@@ -6,7 +6,8 @@ import { voiceSources } from './player/sources'
 import { useReader } from './player/useReader'
 import { Bookmark } from './storage/bookmark'
 import { fileKey, loadSettings, saveSettings } from './storage/settings'
-import { isStart, loadDocText, PdfError, placeOf, textOf, type PdfErrorCode, type Position, type WordRef } from './text'
+import { looksScanned } from './scan/scanText'
+import { isStart, loadDocText, PdfError, placeOf, refOf, textOf, type PdfErrorCode, type Position, type RawPage, type WordRef } from './text'
 import { DropZone, useFileDrop } from './ui/DropZone'
 import { Mp3Export } from './ui/ExportDialog'
 import { FileButton } from './ui/FileButton'
@@ -19,7 +20,10 @@ const ERROR_COPY: Record<PdfErrorCode, string> = {
   corrupt: "Couldn't open this file as a PDF.",
   failed: 'Something went wrong opening this PDF. Please try again.',
 }
-const NO_TEXT = "This PDF looks like a scanned image, so there's no text to read. Scanned PDFs aren't supported yet."
+const NO_TEXT = 'There is no text to read in this PDF. Handwriting and unclear scans often can\'t be recognised.'
+const SCAN_FAILED = "The text in the scanned pages couldn't be recognised. Check your connection, then open the PDF again."
+/** Milliseconds between additions of recognised pages to the text, which takes a moment in a long book. */
+const ADD_EVERY = 1500
 
 const { skipHeaders: savedSkipHeaders, ...voiceSettings } = loadSettings()
 /** Voice, speed and the natural voices, kept while documents come and go. */
@@ -34,8 +38,9 @@ async function load(file: File, skipHeaders: boolean, signal: AbortSignal) {
   // Files of another known type are turned away before reading what may be gigabytes of video.
   if (file.type && file.type !== 'application/pdf' && !/\.pdf$/i.test(file.name)) throw new PdfError('corrupt')
   const data = await file.arrayBuffer()
-  const result = await loadDocText(data, { signal, skipHeaders })
-  return { ...result, skipHeaders, bookmark: new Bookmark(fileKey(data)) } // nothing waits for the key
+  const { doc, pages: found } = await loadDocText(data, { signal, skipHeaders })
+  const pages = found.map((page) => (looksScanned(page) ? { ...page, pending: true } : page))
+  return { doc, pages, text: textOf(pages, { skipHeaders }), skipHeaders, bookmark: new Bookmark(fileKey(data)) } // nothing waits for the key
 }
 
 export function App() {
@@ -45,10 +50,16 @@ export function App() {
   const [picking, setPicking] = useState(false)
   const voices = useSyncExternalStore(listening.subscribe, () => listening.state)
   const [skipHeaders, setSkipHeaders] = useState(savedSkipHeaders)
-  const doc = useMemo(() => opened && {
+  /** The pages as far as they are recognised, if there are scanned ones. */
+  const [scanned, setScanned] = useState<{ file: Opened; pages: RawPage[]; failed?: boolean } | null>(null)
+  const pages = scanned && scanned.file === opened ? scanned.pages : opened?.pages
+  const doc = useMemo(() => !opened || !pages ? null : {
     file: opened,
-    text: opened.skipHeaders === skipHeaders ? opened.text : textOf(opened.pages, { skipHeaders }),
-  }, [opened, skipHeaders])
+    text: opened.skipHeaders === skipHeaders && opened.pages === pages ? opened.text : textOf(pages, { skipHeaders }),
+    reading: `${opened.id} ${skipHeaders}`,
+  }, [opened, pages, skipHeaders])
+  const toScan = useMemo(() => opened?.pages.filter((p) => p.pending).length ?? 0, [opened])
+  const unscanned = scanned && scanned.file === opened && scanned.failed ? 0 : pages?.filter((p) => p.pending).length ?? 0
   const reader = useReader(doc, listening, voices)
   const { position, play, pause } = reader
   const view = useRef<PdfViewHandle>(null)
@@ -71,7 +82,6 @@ export function App() {
       }
       setOpened({ ...result, id, name: file.name })
       setLoading(null)
-      if (!result.text.sentences.length) setError(NO_TEXT)
     } catch (e) {
       if (signal.aborted) return
       setLoading(null)
@@ -80,6 +90,46 @@ export function App() {
   }, [pause])
 
   useEffect(() => listening.start(), [])
+
+  const readingPage = useRef<number | null>(null)
+  useEffect(() => {
+    if (!opened?.pages.some((p) => p.pending)) return
+    const stop = new AbortController()
+    const { signal } = stop
+    let pages = opened.pages
+    let added = -Infinity
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let resume: number | null = null
+    void opened.bookmark.found.then((ref) => (resume = ref?.page ?? null))
+    const add = (failed = false) => {
+      clearTimeout(timer)
+      timer = undefined
+      added = performance.now()
+      if (!signal.aborted) setScanned({ file: opened, pages, failed })
+    }
+    void import('./scan/scan').then(({ scanPages }) => scanPages(opened.doc, opened.pages, {
+      signal,
+      first: () => [readingPage.current, view.current?.pageInView(), resume].filter((p) => p != null),
+      onPage: (page) => {
+        pages = pages.map((p) => (p.index === page.index ? page : p))
+        timer ??= setTimeout(add, added + ADD_EVERY - performance.now())
+      },
+    })).then(() => add(), (e) => {
+      if (signal.aborted) return
+      console.error(e)
+      setError(SCAN_FAILED)
+      add(true)
+    })
+    return () => {
+      stop.abort()
+      clearTimeout(timer)
+    }
+  }, [opened])
+
+  const nothing = !!doc && !unscanned && !scanned?.failed && !doc.text.sentences.length
+  useEffect(() => {
+    if (opened && nothing && opened.skipHeaders === latestSkipHeaders.current) setError(NO_TEXT)
+  }, [opened, nothing])
 
   // Runs after the old pages have cancelled their own work.
   useEffect(() => {
@@ -105,6 +155,9 @@ export function App() {
   const resumeAt = useMemo(() => found && doc && placeOf(doc.text, found), [found, doc])
   /** The document for which the reader has answered the offer to go on from there, or has started reading without it. */
   const [answered, setAnswered] = useState<Opened | null>(null)
+  useEffect(() => {
+    readingPage.current = position && doc ? refOf(doc.text, position).page : null
+  }, [position, doc])
   const active = reader.state === 'playing' || reader.state === 'loading'
   useEffect(() => {
     if (active) setAnswered(opened) // the system's media controls can start it too
@@ -140,6 +193,9 @@ export function App() {
           {error && <Notice message={error} />}
         </div>
         <DropZone dragging={dragging} onFile={open} />
+        <footer className="start-credit">
+          Made by DevinaVin. <a href="https://github.com/DevinaVin/pdf-narrator">Source code and license</a>
+        </footer>
       </main>
     )
   }
@@ -150,14 +206,23 @@ export function App() {
         <div className="top-bar">
           <h1 ref={name} tabIndex={-1} className="top-name" title={opened.name}>{opened.name}</h1>
           {status}
-          <Mp3Export exporter={exporter} listening={listening} voices={voices} doc={doc.text} pdfName={opened.name} position={position} />
+          <Mp3Export exporter={exporter} listening={listening} voices={voices} doc={doc.text} pdfName={opened.name} position={position} unfinished={unscanned > 0} />
           <FileButton className="quiet-button" onFile={open}>Open<span className="wide-only"> another</span></FileButton>
         </div>
+        {unscanned > 0 && (
+          <div className="scanning">
+            <p>
+              Recognising the text in scanned pages: {toScan - unscanned} of {toScan}.
+              {doc.text.sentences.length > 0 && ' You can listen to the pages that are done.'}
+            </p>
+            <progress max={toScan} value={toScan - unscanned} aria-label="Scanned pages recognised" />
+          </div>
+        )}
         {error && <Notice message={error} onDismiss={() => setError(null)} />}
       </header>
       <main className={dragging ? 'reader reader-dragging' : 'reader'}>
         <PdfView
-          key={opened.id} ref={view} doc={doc.text} pdf={opened.doc} pages={opened.pages}
+          key={opened.id} ref={view} doc={doc.text} pdf={opened.doc} pages={pages!}
           current={position} onWordClick={start}
         />
       </main>

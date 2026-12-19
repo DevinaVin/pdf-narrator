@@ -298,7 +298,7 @@ test('skipping a footer that is being read, with nothing after it, is the end', 
 test('scanned pages with only a stamp and page numbers show the notice', async ({ page }) => {
   await openNotes(page)
   await openPdf(page, 'stamps.pdf', await stampsPdf())
-  await expect(page.getByRole('alert')).toHaveText("This PDF looks like a scanned image, so there's no text to read. Scanned PDFs aren't supported yet.")
+  await expect(page.getByRole('alert')).toHaveText("There is no text to read in this PDF. Handwriting and unclear scans often can't be recognised.")
   await expect(page.getByRole('region', { name: 'Player' })).toHaveCount(0)
 })
 

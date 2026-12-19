@@ -28,6 +28,8 @@ export const PageView = memo(function PageView({ pdf, page, scale, pixelRatio, o
   const textHolder = useRef<HTMLDivElement>(null)
   const [near, setNear] = useState(false)
   const [failed, setFailed] = useState(false)
+  // The text of a scanned page comes later, which is no reason to draw it again.
+  const { index, width, height, textContent } = page
 
   useEffect(() => {
     const observer = new IntersectionObserver((entries) => setNear(entries[entries.length - 1].isIntersecting), { rootMargin: '100% 0px' })
@@ -37,22 +39,22 @@ export const PageView = memo(function PageView({ pdf, page, scale, pixelRatio, o
 
   // Text. Its size follows the --total-scale-factor CSS variable, so a resize keeps the same spans.
   useEffect(() => {
-    if (!near || !page.textContent) return
+    if (!near || !textContent) return
     const holder = textHolder.current!
     const container = document.createElement('div')
     container.className = 'textLayer'
     let layer: InstanceType<typeof pdfjs.TextLayer> | undefined
     let stopped = false
     const run = async () => {
-      const proxy = await pdf.getPage(page.index + 1)
+      const proxy = await pdf.getPage(index + 1)
       if (stopped) return
       holder.replaceChildren(container)
-      layer = new pdfjs.TextLayer({ textContentSource: page.textContent!, container, viewport: proxy.getViewport({ scale: 1 }) })
+      layer = new pdfjs.TextLayer({ textContentSource: textContent, container, viewport: proxy.getViewport({ scale: 1 }) })
       await layer.render()
       if (stopped) return
       const spans = layer.textDivs
       spans.forEach((span, item) => (span.dataset.item = String(item)))
-      onText(page.index, spans)
+      onText(index, spans)
     }
     run().catch((e) => {
       if (!stopped && !isCancelled(e)) console.error(e)
@@ -61,9 +63,9 @@ export const PageView = memo(function PageView({ pdf, page, scale, pixelRatio, o
       stopped = true
       layer?.cancel()
       container.remove()
-      onText(page.index, null)
+      onText(index, null)
     }
-  }, [near, pdf, page, onText])
+  }, [near, pdf, index, textContent, onText])
 
   // Drawing. A new canvas replaces the old one only when it is finished.
   useEffect(() => {
@@ -73,9 +75,9 @@ export const PageView = memo(function PageView({ pdf, page, scale, pixelRatio, o
     let stopped = false
     const canvas = document.createElement('canvas')
     const draw = async () => {
-      const proxy = await pdf.getPage(page.index + 1)
+      const proxy = await pdf.getPage(index + 1)
       if (stopped) return
-      const [w, h] = [page.width! * scale, page.height * scale]
+      const [w, h] = [width! * scale, height * scale]
       const ratio = Math.min(pixelRatio, Math.sqrt(MAX_CANVAS_PIXELS / (w * h)), MAX_CANVAS_SIDE / Math.max(w, h))
       // A page can declare its own unit size; the layout works in plain units, so take it back out.
       const viewport = proxy.getViewport({ scale: (scale * ratio) / proxy.userUnit })
@@ -101,7 +103,7 @@ export const PageView = memo(function PageView({ pdf, page, scale, pixelRatio, o
       task?.cancel()
       if (!canvas.isConnected) canvas.width = canvas.height = 0
     }
-  }, [near, pdf, page, scale, pixelRatio])
+  }, [near, pdf, index, width, height, scale, pixelRatio])
 
   // Free the drawing, and what pdf.js kept to make it, once the page is far away or gone.
   useEffect(() => {
@@ -109,9 +111,9 @@ export const PageView = memo(function PageView({ pdf, page, scale, pixelRatio, o
     const holder = canvasHolder.current!
     return () => {
       empty(holder)
-      pdf.getPage(page.index + 1).then((proxy) => proxy.cleanup(), () => {}) // fails only when the document is already closed
+      pdf.getPage(index + 1).then((proxy) => proxy.cleanup(), () => {}) // fails only when the document is already closed
     }
-  }, [near, pdf, page])
+  }, [near, pdf, index])
 
   return (
     <div

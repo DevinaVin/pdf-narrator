@@ -4,7 +4,7 @@ import { asFile, COLUMN_LINE, COLUMNS, columnsPdf, fixture, longPdf, MIXED, mixe
 type FileArg = Parameters<ReturnType<Page['locator']>['setInputFiles']>[0]
 
 const COPY = {
-  scanned: "This PDF looks like a scanned image, so there's no text to read. Scanned PDFs aren't supported yet.",
+  scanned: "There is no text to read in this PDF. Handwriting and unclear scans often can't be recognised.",
   locked: 'This PDF is password-protected. Remove the password and try again.',
   corrupt: "Couldn't open this file as a PDF.",
 }

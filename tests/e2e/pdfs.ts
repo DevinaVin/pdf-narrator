@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { degrees, PDFDocument, PDFName, PDFString, StandardFonts } from 'pdf-lib'
+import type { Page } from '@playwright/test'
 import fontkit from '@pdf-lib/fontkit'
 
 export const fixture = (name: string) => fileURLToPath(new URL(`../fixtures/${name}`, import.meta.url))
@@ -123,5 +124,40 @@ export async function stampsPdf() {
     page.drawText(STAMP, { x: 30, y: 30, size: 8, font })
     page.drawText(String(n), { x: 300, y: 760, size: 10, font })
   }
+  return doc.save()
+}
+
+export const SCANNED = [
+  ['The preface was written over a decade of teaching.', 'Every student should know the core topics.'],
+  ['This page was put in the scanner sideways.', 'It can still be clicked.'],
+  [],
+  ['The last page closes the book.', 'Nothing comes after it.'],
+]
+/** Pictures of printed pages, as a scanner makes them: no text in the file. The second is rotated, the third is empty. `typed` adds a page with real text. */
+export async function scannedPdf(page: Page, typed?: string) {
+  const pictures = await page.evaluate((pages) => pages.map((lines, n) => {
+    const canvas = document.createElement('canvas')
+    const sideways = n === 1
+    ;[canvas.width, canvas.height] = sideways ? [2200, 1700] : [1700, 2200]
+    const c = canvas.getContext('2d')!
+    c.fillStyle = '#fdfcf8'
+    c.fillRect(0, 0, canvas.width, canvas.height)
+    if (sideways) {
+      c.translate(0, 1700) // the PDF turns it back
+      c.rotate(-Math.PI / 2)
+    }
+    c.fillStyle = '#1a1a1a'
+    c.font = '44px serif'
+    lines.forEach((line, i) => c.fillText(line, 200, 600 + i * 70))
+    return canvas.toDataURL('image/png')
+  }), SCANNED)
+  const doc = await PDFDocument.create()
+  for (const [n, picture] of pictures.entries()) {
+    const size: [number, number] = n === 1 ? [792, 612] : [612, 792]
+    const sheet = doc.addPage(size)
+    sheet.drawImage(await doc.embedPng(picture), { x: 0, y: 0, width: size[0], height: size[1] })
+    if (n === 1) sheet.setRotation(degrees(90))
+  }
+  if (typed) doc.addPage([612, 792]).drawText(typed, { x: 72, y: 500, size: 14, font: await doc.embedFont(StandardFonts.Helvetica) })
   return doc.save()
 }

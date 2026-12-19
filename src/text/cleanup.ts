@@ -72,6 +72,53 @@ function splitLines(page: RawPage): Scratch[] {
 
 const key = (text: string) => text.replace(/\d/g, '#').replace(/\s+/g, ' ')
 
+/** How many pages to each side may have the same running title. Books change it with each chapter and section. */
+const NEIGHBOURS = 4
+const ALIKE = 0.6
+
+const letters = (text: string) => text.toLowerCase().replace(/[^\p{L}]/gu, '')
+
+/** Share of letter pairs that two texts have in common, from 0 to 1. Recognition gets single letters wrong. */
+function alike(a: string, b: string): number {
+  const pairs = (s: string) => Array.from({ length: Math.max(0, s.length - 1) }, (_, i) => s.slice(i, i + 2))
+  const [of, rest] = [pairs(a), pairs(b)]
+  const total = of.length + rest.length
+  const common = of.filter((p) => {
+    const at = rest.indexOf(p)
+    if (at >= 0) rest.splice(at, 1)
+    return at >= 0
+  }).length
+  return total ? (2 * common) / total : 0
+}
+
+/**
+ * Page numbers and running titles of scanned pages. Their margins vary too much for a fixed band, so
+ * this looks at the first and the last row of each page: a lone number, or much the same as on pages nearby.
+ */
+function scannedEdges(pages: RawPage[], perPage: Scratch[][]): Scratch[] {
+  const rows = pages.map((page, i) => {
+    const lines = page.scanned ? perPage[i] : []
+    if (lines.length < 2) return []
+    const ys = lines.map((l) => l.y)
+    return [Math.max(...ys), Math.min(...ys)].map((y) => {
+      const row = lines.filter((l) => Math.abs(l.y - y) <= LINE_SHIFT * l.h)
+      return { row, text: row.map((l) => lineText(l.parts)).join(' ') }
+    })
+  })
+  return rows.flatMap((edges, i) => edges.flatMap(({ row, text }, edge) => {
+    const bare = text.replace(/[^\p{L}\p{N}]/gu, '')
+    if (/^(\d{1,4}|[ivxl]{1,7})$/i.test(bare)) return row
+    const mine = letters(text)
+    if (mine.length < 4) return []
+    let same = 0
+    for (let j = Math.max(0, i - NEIGHBOURS); j <= Math.min(rows.length - 1, i + NEIGHBOURS); j++) {
+      const other = j === i ? undefined : rows[j][edge]
+      if (other && alike(mine, letters(other.text)) >= ALIKE) same++
+    }
+    return same >= 2 ? row : []
+  }))
+}
+
 export function cleanupPages(pages: RawPage[], opts: { skipHeaders: boolean }): { lines: Line[]; skippedLines: number } {
   const perPage = pages.map(splitLines)
   const skip = new Set<Scratch>()
@@ -95,6 +142,7 @@ export function cleanupPages(pages: RawPage[], opts: { skipHeaders: boolean }): 
         }
       }
     })
+    for (const l of scannedEdges(pages, perPage)) skip.add(l)
     for (const [l, k] of candidates) {
       const n = pagesWithKey.get(k)!
       if (/^#+$/.test(k) || (n >= 3 && n >= pages.length / 2)) skip.add(l)

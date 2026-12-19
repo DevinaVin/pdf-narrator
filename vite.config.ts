@@ -15,6 +15,10 @@ function libraryFiles(): Map<string, string> {
   for (const dir of ['cmaps', 'iccs', 'standard_fonts', 'wasm']) add(`pdfjs/${dir}`, `pdfjs-dist/${dir}`)
   // onnxruntime, which runs the Kokoro voices: fetched when a Kokoro engine starts.
   add('ort', 'onnxruntime-web/dist', ['ort-wasm-simd-threaded.jsep.mjs', 'ort-wasm-simd-threaded.jsep.wasm'])
+  // Tesseract, which recognises the text of scanned pages: fetched when there is one.
+  add('scan', 'tesseract.js/dist', ['worker.min.js'])
+  add('scan', 'tesseract.js-core', ['', '-simd', '-relaxedsimd'].map((kind) => `tesseract-core${kind}-lstm.wasm.js`))
+  add('scan', '@tesseract.js-data/eng/4.0.0_best_int', ['eng.traineddata.gz'])
   return files
 }
 
@@ -46,7 +50,7 @@ export default defineConfig({
   resolve: { conditions: [...defaultClientConditions, 'onnxruntime-web-use-extern-wasm'] },
   worker: { format: 'es' },
   // Found only when a worker starts, which would make the dev server reload the page.
-  optimizeDeps: { include: ['kokoro-js', '@huggingface/transformers'] },
+  optimizeDeps: { include: ['tesseract.js', 'kokoro-js', '@huggingface/transformers'] },
   build: {
     // pdf.js changes rarely, so returning visitors keep it cached when the app is updated.
     rolldownOptions: { output: { codeSplitting: { groups: [{ name: 'pdfjs', test: /node_modules\/pdfjs-dist/ }] } } },

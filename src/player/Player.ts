@@ -1,4 +1,5 @@
 import { toWav } from '../audio/wav'
+import { movePlace } from '../text/place'
 import type { DocText, Position } from '../text/types'
 import type { BufferEngine, VoiceEngine } from '../tts/types'
 import { ClipQueue, type Clip } from './ClipQueue'
@@ -158,6 +159,30 @@ export class Player extends EventTarget {
     if (!this.#loaded && !this.#live) this.#spot.offset = secsBefore(this.#doc, this.#spot)
     if (this.#state === 'loading') this.#play(this.#spot)
     else if (this.#state === 'playing') this.#lookAhead()
+  }
+
+  /** Goes on in another text of the same file, without a break if the sentence being read is the same there. */
+  setDoc(doc: DocText) {
+    const before = this.#doc
+    if (this.#dead || doc === before) return
+    const move = (p: Position) => movePlace(before, p, doc)
+    const now = this.#loaded ?? this.#spot
+    const [to, place] = [move(now), move(this.#spot)]
+    const goesOn = !!to && !!place && textFrom(doc, to) === textFrom(before, now)
+    const active = this.#state === 'playing' || this.#state === 'loading'
+    const inSentence = this.#now() - secsBefore(before, this.#spot)
+    if (!goesOn) {
+      this.#newIntent()
+      this.#loaded = null
+    }
+    this.#seek = null
+    this.#clips.setDoc(doc, move)
+    this.#doc = doc
+    const spot = place ?? { s: this.#spoken(0, 1) ?? 0, w: -1 }
+    this.#spot = { ...spot, offset: secsBefore(doc, spot) + (goesOn ? inSentence : 0) }
+    if (!active) return
+    if (goesOn) this.#lookAhead()
+    else this.#play(this.#spot)
   }
 
   /** Stops for good and gives back everything the player holds. */

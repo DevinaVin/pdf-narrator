@@ -13,7 +13,8 @@ export { isStart, movePlace, placeOf, refOf } from './place'
 /** What is read of pages that were already extracted. */
 export function textOf(pages: RawPage[], opts: { skipHeaders: boolean }): DocText {
   const { lines, skippedLines } = cleanupPages(pages, opts)
-  return buildDocText(lines, pages.length, skippedLines)
+  const firstPending = pages.find((p) => p.pending)?.index
+  return { ...buildDocText(lines, pages.length, skippedLines), ...(firstPending !== undefined && { firstPending }) }
 }
 
 export async function loadDocText(

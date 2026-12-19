@@ -3,7 +3,7 @@ import { Player, type PlayerState } from '../../src/player/Player'
 import { SECS_PER_CHAR } from '../../src/player/timeline'
 import type { BufferEngine, Clip, LiveEngine } from '../../src/tts/types'
 import type { DocText } from '../../src/text/types'
-import { docOf } from './helpers'
+import { build, docOf, page } from './helpers'
 
 /** An audio element whose clock the test moves by hand. Like a browser, it reports play and pause a moment later. */
 class StubAudio extends EventTarget {
@@ -881,5 +881,63 @@ describe('any call in any state', () => {
       expect(log.spoken).toHaveLength(spoken)
       expect(blobs.size).toBe(0)
     }
+  })
+})
+
+describe('text that is added while reading', () => {
+  const some = (...shown: number[]) => build(['Zero is here.', 'One is here.', 'Two goes', 'on here.', 'Four is here.'].map((t, i) => page(i, shown.includes(i) ? [t] : [])))
+
+  it('goes on without a break, and reads the new sentences in their place', async () => {
+    const { player, log, audio } = setup(undefined, some(1, 4))
+    player.playFrom({ s: 0, w: -1 })
+    await settle()
+    const plays = audio.plays.length
+    audio.currentTime = 0.4
+    player.setDoc(some(0, 1, 2, 3, 4))
+    await settle()
+    expect([audio.plays.length, audio.currentTime, audio.paused]).toEqual([plays, 0.4, false])
+    audio.finish()
+    await settle()
+    audio.finish()
+    await settle()
+    expect(log.spoken).toEqual(['One is here.', 'Two goes on here.', 'Four is here.'])
+    expect(log.at).toEqual(['0:-1', '2:-1', '3:-1'])
+    expect(log.errors).toEqual([])
+  })
+
+  it('reads a sentence again when it turns out to be longer', async () => {
+    const { player, log } = setup(undefined, some(1, 2))
+    player.playFrom({ s: 1, w: -1 })
+    await settle()
+    player.setDoc(some(1, 2, 3))
+    await settle()
+    expect(log.spoken).toEqual(['Two goes', 'Two goes on here.'])
+    expect(log.errors).toEqual([])
+  })
+
+  it('keeps waiting for a sentence that is still being made', async () => {
+    const engine = stubEngine({ auto: false })
+    const { player, log } = setup(engine, some(1))
+    player.playFrom({ s: 0, w: -1 })
+    player.setDoc(some(0, 1))
+    engine.calls[0].give()
+    await settle()
+    expect(log.spoken).toEqual(['One is here.'])
+    expect(log.states).toEqual(['loading', 'playing'])
+  })
+
+  it('starts no sound while paused, and leaves the voice of a device alone', async () => {
+    const paused = setup(undefined, some(1))
+    paused.player.setDoc(some(0, 1))
+    await settle()
+    expect(paused.log.spoken).toEqual([])
+    const live = stubLive()
+    const { player } = setup(live, some(1))
+    player.playFrom({ s: 0, w: -1 })
+    player.setDoc(some(0, 1, 4))
+    expect(live.calls[0].signal.aborted).toBe(false)
+    live.calls[0].end()
+    await settle()
+    expect(live.calls.map((c) => c.text)).toEqual(['One is here.', 'Four is here.'])
   })
 })
