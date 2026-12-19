@@ -51,11 +51,12 @@ describe('movePlace', () => {
   })
 })
 
-it('keeps headers when there is nothing else to read', () => {
-  const only = [0, 1, 2].map((i) => page(i, [header]))
-  expect(textOf(only, { skipHeaders: true }).sentences).toEqual(textOf(only, { skipHeaders: false }).sentences)
-  expect(textOf(only, { skipHeaders: true }).sentences).not.toEqual([])
-  expect(textOf([page(0, [])], { skipHeaders: true }).sentences).toEqual([])
+it('leaves nothing to read when headers are skipped and there is nothing else', () => {
+  const stamps = [0, 1, 2].map((i) => page(i, [{ str: 'Scanned by an app', y: 20 }, { str: String(i + 1), y: 780 }]))
+  expect(textOf(stamps, { skipHeaders: true }).sentences).toEqual([])
+  const all = textOf(stamps, { skipHeaders: false })
+  expect(all.sentences).not.toEqual([])
+  expect(movePlace(all, { s: 0, w: -1 }, textOf(stamps, { skipHeaders: true }))).toBeNull()
 })
 
 it('isStart knows the first word that is spoken, after a bullet too', () => {

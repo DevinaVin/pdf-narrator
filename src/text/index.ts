@@ -10,11 +10,10 @@ export { cleanupPages } from './cleanup'
 export { buildDocText, wordAt } from './segment'
 export { isStart, movePlace, placeOf, refOf } from './place'
 
-/** What is read of pages that were already extracted. Where headers are all there is, they are read even so. */
+/** What is read of pages that were already extracted. */
 export function textOf(pages: RawPage[], opts: { skipHeaders: boolean }): DocText {
   const { lines, skippedLines } = cleanupPages(pages, opts)
-  const text = buildDocText(lines, pages.length, skippedLines)
-  return opts.skipHeaders && !text.sentences.length ? textOf(pages, { skipHeaders: false }) : text
+  return buildDocText(lines, pages.length, skippedLines)
 }
 
 export async function loadDocText(

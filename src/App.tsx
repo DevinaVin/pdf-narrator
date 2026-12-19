@@ -156,7 +156,8 @@ export function App() {
           current={position} onWordClick={start}
         />
       </main>
-      {doc.text.sentences.length > 0 && (
+      {/* Skipping headers can leave nothing to read. The setting must stay in reach then. */}
+      {(opened.text.sentences.length > 0 || doc.text.sentences.length > 0) && (
         <PlayerBar
           player={reader.player} state={reader.state} problem={reader.problem} listening={listening} voices={voices}
           picking={picking} onPicking={setPicking} onPlay={() => onPlay()} onPause={pause}

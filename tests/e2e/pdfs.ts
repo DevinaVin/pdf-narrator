@@ -99,15 +99,29 @@ export async function columnsPdf() {
 }
 
 export const FOOTER = (n: number) => `Sheet ${n} of a small book about cells, with a footer that is long enough to be read for several seconds without an end`
-/** Three pages with a repeated footer that comes last, and with or without a sentence above it. */
-export async function footersPdf(body: boolean) {
+/** Three pages of one sentence each, and a repeated footer that comes last. */
+export async function footersPdf() {
   const doc = await PDFDocument.create()
   doc.registerFontkit(fontkit)
   const font = await doc.embedFont(await dejavu(), { subset: true })
   for (let n = 1; n <= 3; n++) {
     const page = doc.addPage([612, 792])
-    if (body) page.drawText(`Page number ${n} has text.`, { x: 72, y: 600, size: 14, font })
+    page.drawText(`Page number ${n} has text.`, { x: 72, y: 600, size: 14, font })
     page.drawText(FOOTER(n), { x: 30, y: 30, size: 8, font })
+  }
+  return doc.save()
+}
+
+export const STAMP = 'Scanned by a free app that puts this long line at the bottom of each page it makes, unless somebody pays for it'
+/** Three scanned pages: the only text is the stamp of the scanner and a page number. */
+export async function stampsPdf() {
+  const doc = await PDFDocument.create()
+  doc.registerFontkit(fontkit)
+  const font = await doc.embedFont(await dejavu(), { subset: true })
+  for (let n = 1; n <= 3; n++) {
+    const page = doc.addPage([612, 792])
+    page.drawText(STAMP, { x: 30, y: 30, size: 8, font })
+    page.drawText(String(n), { x: 300, y: 760, size: 10, font })
   }
   return doc.save()
 }

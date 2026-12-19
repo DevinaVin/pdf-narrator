@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { asFile, columnsPdf, fixture, FOOTER, footersPdf } from './pdfs'
+import { asFile, columnsPdf, fixture, footersPdf, STAMP, stampsPdf } from './pdfs'
 import { button, clickWord, finishLoading, FIRST, markedWord, openNotes, openWithDevice, play, reading, said, savedModel, sounding, speed, spoken, spokenWith, watchAudio } from './reader'
 
 const LINE = 'When conditions are good, it can split in'
@@ -268,7 +268,7 @@ test('opening another file in the middle of a sentence leaves the place in the f
   await expect.poll(() => places(page)).toHaveLength(1)
   const [first] = await places(page)
   expect(await sounding(page)).toBe(1)
-  await openPdf(page, 'footers.pdf', await footersPdf(true))
+  await openPdf(page, 'footers.pdf', await footersPdf())
   expect(await places(page)).toEqual([first])
   await page.getByTestId('page-1').locator('[data-item]', { hasText: 'Page number 2' }).click()
   await expect.poll(() => places(page)).toHaveLength(2)
@@ -277,7 +277,7 @@ test('opening another file in the middle of a sentence leaves the place in the f
 
 test('skipping a footer that is being read, with nothing after it, is the end', async ({ page }) => {
   await openNotes(page)
-  await openPdf(page, 'footers.pdf', await footersPdf(true))
+  await openPdf(page, 'footers.pdf', await footersPdf())
   await button(page, /^Voice/).click()
   await skipHeaders(page).uncheck()
   await page.keyboard.press('Escape')
@@ -295,17 +295,53 @@ test('skipping a footer that is being read, with nothing after it, is the end', 
   await expect.poll(async () => (await spoken(page)).at(-1)).toBe('Page number 1 has text.')
 })
 
-test('a document of nothing but headers is read all the same', async ({ page }) => {
+test('scanned pages with only a stamp and page numbers show the notice', async ({ page }) => {
   await openNotes(page)
-  await openPdf(page, 'only.pdf', await footersPdf(false))
+  await openPdf(page, 'stamps.pdf', await stampsPdf())
+  await expect(page.getByRole('alert')).toHaveText("This PDF looks like a scanned image, so there's no text to read. Scanned PDFs aren't supported yet.")
+  await expect(page.getByRole('region', { name: 'Player' })).toHaveCount(0)
+})
+
+test('skipping all there is to read can be undone, without losing the place', async ({ page }) => {
+  const problems: string[] = []
+  page.on('pageerror', (e) => problems.push(e.message))
+  await openNotes(page)
+  await button(page, /^Voice/).click()
+  await skipHeaders(page).uncheck()
+  await page.keyboard.press('Escape')
+  await openPdf(page, 'stamps.pdf', await stampsPdf())
   await expect(page.getByRole('alert')).toHaveCount(0)
+  const stamp = page.getByTestId('page-1').locator('[data-item]', { hasText: 'Scanned' })
+  await page.getByTestId('page-1').scrollIntoViewIfNeeded()
+  await stamp.click()
+  await expect.poll(() => places(page)).toHaveLength(1)
+  const before = await places(page)
+  const [word, sentence] = [await markedWord(page), await reading(page)]
+  expect(STAMP).toContain(word)
+  expect(word).not.toBe('')
+
+  await button(page, /^Voice/).click()
+  await skipHeaders(page).check()
+  await expect(button(page, 'Play')).toBeVisible()
+  expect(await sounding(page)).toBe(0)
+  expect(await reading(page)).toBeUndefined()
+  await page.keyboard.press('Escape')
+  await stamp.click() // nothing to read there now
+  await play(page) // shows the settings, where the way back is
+  await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible()
+  expect(await places(page)).toEqual(before)
+
+  await skipHeaders(page).uncheck()
+  expect(await markedWord(page)).toBe(word)
+  expect(await reading(page)).toBe(sentence)
+  await expect(button(page, 'Play')).toBeVisible() // silent until asked
+  expect(await sounding(page)).toBe(0)
+  expect(await places(page)).toEqual(before)
+  await page.keyboard.press('Escape')
+  const said = (await spoken(page)).length
   await play(page)
-  await expect.poll(async () => (await spoken(page))[0]).toContain(FOOTER(1))
-  await button(page, /^Voice/).click()
-  await expect(skipHeaders(page)).toBeChecked()
-  await openNotes(page)
-  await button(page, /^Voice/).click()
-  await expect(skipHeaders(page)).toBeChecked()
+  await expect.poll(async () => (await spoken(page)).slice(said)).toEqual([(await spoken(page))[said - 1]])
+  expect(problems).toEqual([])
 })
 
 test('another tab does not bring an online voice back', async ({ page, context }) => {

@@ -34,6 +34,7 @@ export function useReader(doc: Doc | null, listening: Listening, voices: Listeni
 
   const readable = !!doc?.text.sentences.length && voiceId !== null
   useEffect(() => {
+    if (doc && !doc.text.sentences.length) waiting.current = null // not a wait for a voice: no sound later without being asked again
     if (!doc || !readable) return
     const { voiceId, rate, position, pastEnd } = latest.current
     const next = new Player(doc.text, listening.engineOf(voiceId!), {
@@ -101,7 +102,7 @@ export function useReader(doc: Doc | null, listening: Listening, voices: Listeni
     setState('paused')
   }, [searching, voiceId])
 
-  /** Reads from a word, or goes on where it was. Returns false when there is no voice to read with. */
+  /** Reads from a word, or goes on where it was. Returns false when there is no voice to read with, or nothing to read. */
   const play = useCallback((from: Position | null) => {
     const { doc, player, searching } = latest.current
     if (player) {
@@ -110,11 +111,10 @@ export function useReader(doc: Doc | null, listening: Listening, voices: Listeni
       return true
     }
     if (from && doc) setAt({ doc, position: from })
-    if (searching && doc) {
-      waiting.current = doc.file
-      setState('loading')
-    }
-    return searching
+    if (!searching || !doc?.text.sentences.length) return false
+    waiting.current = doc.file
+    setState('loading')
+    return true
   }, [])
   const pause = useCallback(() => {
     latest.current.player?.pause()
