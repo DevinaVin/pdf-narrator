@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { PageOrder } from '../../src/scan/order'
 import { looksScanned, withScanText, type ScanBlock } from '../../src/scan/scanText'
 import { isStart, textOf } from '../../src/text'
 import { item, page, sentenceTexts } from './helpers'
@@ -61,4 +62,19 @@ it('a place is not the start while pages before it are still unknown', () => {
   const text = (pending: boolean) => textOf([{ ...empty(), pending }, { ...empty(1), items: [item('Second page.', 500)] }], { skipHeaders: true })
   expect(isStart(text(true), { s: 0, w: -1 })).toBe(false)
   expect(isStart(text(false), { s: 0, w: -1 })).toBe(true)
+})
+
+describe('order of recognised pages', () => {
+  const run = (missing: number[], entries: number[], done: number[]) => {
+    const passed: number[] = []
+    const order = new PageOrder(missing, (p) => passed.push(p.index))
+    entries.forEach((i) => order.enter(i))
+    return done.map((i) => (order.add(empty(i)), passed.splice(0)))
+  }
+  it('holds a page back until those before it are there', () => {
+    expect(run([0, 1, 2, 3], [], [2, 1, 0, 3])).toEqual([[], [], [0, 1, 2], [3]])
+  })
+  it('passes on the page in view, and those after it', () => {
+    expect(run([0, 1, 5, 6, 7], [6], [7, 6, 5, 1, 0])).toEqual([[], [6, 7], [5], [], [0, 1]])
+  })
 })

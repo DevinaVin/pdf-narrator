@@ -59,7 +59,7 @@ export function App() {
     reading: `${opened.id} ${skipHeaders}`,
   }, [opened, pages, skipHeaders])
   const toScan = useMemo(() => opened?.pages.filter((p) => p.pending).length ?? 0, [opened])
-  const unscanned = scanned && scanned.file === opened && scanned.failed ? 0 : pages?.filter((p) => p.pending).length ?? 0
+  const unscanned = pages?.filter((p) => p.pending).length ?? 0
   const reader = useReader(doc, listening, voices)
   const { position, play, pause } = reader
   const view = useRef<PdfViewHandle>(null)
@@ -105,6 +105,7 @@ export function App() {
       clearTimeout(timer)
       timer = undefined
       added = performance.now()
+      if (failed) pages = pages.map((p) => (p.pending ? { ...p, pending: false } : p)) // nothing is waited for any more
       if (!signal.aborted) setScanned({ file: opened, pages, failed })
     }
     void import('./scan/scan').then(({ scanPages }) => scanPages(opened.doc, opened.pages, {

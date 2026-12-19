@@ -15,8 +15,8 @@ export default defineConfig({
   },
   projects: [{
     name: 'chromium',
-    // Never a sound, and a clock for it that runs even where the computer has no working sound output.
-    use: { ...devices['Desktop Chrome'], launchOptions: { args: ['--disable-audio-output'] } },
+    // Scrollbars take up room on some systems only. Never a sound, and a clock for it that runs even where the computer has no working sound output.
+    use: { ...devices['Desktop Chrome'], launchOptions: { args: ['--disable-audio-output', '--hide-scrollbars'] } },
   }],
   webServer: {
     command: 'npm run build && npm run preview -- --port 4173 --strictPort',

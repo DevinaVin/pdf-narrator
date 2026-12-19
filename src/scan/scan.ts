@@ -1,6 +1,7 @@
 import type { PDFDocumentProxy } from 'pdfjs-dist/types/src/display/api'
 import type { Worker } from 'tesseract.js'
 import type { RawPage } from '../text/types'
+import { PageOrder } from './order'
 import { withScanText, type ScanBlock } from './scanText'
 
 /** Width of the picture that is recognised. Larger is slower, and hardly better for printed text. */
@@ -20,8 +21,10 @@ interface Options {
  */
 export async function scanPages(pdf: PDFDocumentProxy, pages: RawPage[], { first, onPage, signal }: Options): Promise<void> {
   const left = new Set(pages.filter((p) => p.pending).map((p) => p.index))
+  const order = new PageOrder(left, onPage)
   const take = () => {
     const wanted = first()
+    for (const i of wanted) order.enter(i)
     for (const from of wanted) for (const i of [from, from + 1, from + 2]) if (left.delete(i)) return i
     const from = wanted[0] ?? 0
     const i = [...left].find((i) => i >= from) ?? [...left][0] // `left` is in page order
@@ -46,7 +49,7 @@ export async function scanPages(pdf: PDFDocumentProxy, pages: RawPage[], { first
           done = withScanText(page, (data.blocks ?? []) as ScanBlock[], picture.scale, picture.rotate, picture.view) ?? done
         }
         if (picture) picture.canvas.width = picture.canvas.height = 0
-        if (!ended.aborted) onPage(done)
+        if (!ended.aborted) order.add(done)
       }
     } catch (e) {
       stop.abort()

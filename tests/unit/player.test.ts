@@ -926,6 +926,38 @@ describe('text that is added while reading', () => {
     expect(log.states).toEqual(['loading', 'playing'])
   })
 
+  it('waits for a page that is still missing instead of skipping it', async () => {
+    const { player, log, audio } = setup(undefined, { ...some(0, 4), pending: [1, 2, 3] })
+    player.playFrom({ s: 0, w: -1 })
+    await settle()
+    audio.finish()
+    await settle()
+    expect(log.states).toEqual(['loading', 'playing', 'loading'])
+    player.setDoc({ ...some(0, 2, 3, 4), pending: [1] })
+    await settle()
+    expect(log.spoken).toEqual(['Zero is here.'])
+    player.setDoc(some(0, 1, 2, 3, 4))
+    await settle()
+    expect(log.spoken).toEqual(['Zero is here.', 'One is here.'])
+  })
+
+  it('can be paused while it waits for a page, and ends when that page is empty', async () => {
+    const { player, log, audio } = setup(undefined, { ...some(0), pending: [1] })
+    player.playFrom({ s: 0, w: -1 })
+    await settle()
+    audio.finish()
+    await settle()
+    player.pause()
+    expect(log.states.at(-1)).toBe('paused')
+    player.resume()
+    await settle()
+    audio.finish()
+    await settle()
+    player.setDoc(some(0))
+    await settle()
+    expect(log.states.at(-1)).toBe('ended')
+  })
+
   it('starts no sound while paused, and leaves the voice of a device alone', async () => {
     const paused = setup(undefined, some(1))
     paused.player.setDoc(some(0, 1))

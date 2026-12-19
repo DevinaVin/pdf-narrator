@@ -18,8 +18,8 @@ export interface Ref { page: number; item: number; start: number; end: number } 
 export interface WordRef { page: number; item: number; offset: number }
 export interface Word { spoken: string; refs: Ref[] }       // >1 ref when dehyphenated across lines or split across items
 export interface Sentence { words: Word[]; paragraphEnd: boolean }
-/** `firstPending` is the first page whose text is not known yet, if there is one. */
-export interface DocText { sentences: Sentence[]; pageCount: number; skippedLines: number; firstPending?: number }
+/** `pending` are the pages whose text is not known yet, in order. */
+export interface DocText { sentences: Sentence[]; pageCount: number; skippedLines: number; pending?: number[] }
 /** Sentence index, and the index of a word in it. The player sends `w: -1` for a sentence read as a whole, with no word to mark. */
 export interface Position { s: number; w: number }
 

@@ -49,6 +49,8 @@ export class Player extends EventTarget {
   #spot: Spot
   /** Belongs to what the player is doing right now. Every new intent aborts the one before it. */
   #intent = new AbortController()
+  /** The sentence is over, and the page after it is not there yet. */
+  #waiting = false
   #life = new AbortController()
   #clips: ClipQueue
   /** The clip in the sound element, if it is the one for `#spot`. */
@@ -181,8 +183,9 @@ export class Player extends EventTarget {
     const spot = place ?? { s: this.#spoken(0, 1) ?? 0, w: -1 }
     this.#spot = { ...spot, offset: secsBefore(doc, spot) + (goesOn ? inSentence : 0) }
     if (!active) return
-    if (goesOn) this.#lookAhead()
-    else this.#play(this.#spot)
+    if (!goesOn) this.#play(this.#spot)
+    else if (this.#waiting) this.#advance()
+    else this.#lookAhead()
   }
 
   /** Stops for good and gives back everything the player holds. */
@@ -234,6 +237,7 @@ export class Player extends EventTarget {
     this.#intent.abort()
     this.#intent = new AbortController()
     this.#live = null
+    this.#waiting = false
     return this.#intent.signal
   }
 
@@ -354,8 +358,21 @@ export class Player extends EventTarget {
 
   #advance() {
     const next = this.#spoken(this.#spot.s + 1, 1)
-    if (next === null) this.finish()
+    if (this.#pendingBefore(next)) {
+      this.#newIntent()
+      this.#waiting = true
+      this.#setState('loading')
+    } else if (next === null) this.finish()
     else this.#play({ s: next, w: -1, offset: 0 })
+  }
+
+  /** Whether a page between this sentence and the next one is still being recognised. */
+  #pendingBefore(next: number | null): boolean {
+    const { pending, sentences } = this.#doc
+    if (!pending) return false
+    const here = sentences[this.#spot.s].words.at(-1)!.refs.at(-1)!.page
+    const there = next === null ? Infinity : sentences[next].words[0].refs[0].page
+    return pending.some((p) => p > here && p < there)
   }
 
   /** Words are never skipped: reading stops at the start of the clip that failed. */

@@ -34,7 +34,7 @@ export function movePlace(from: DocText, p: Position, to: DocText): Position | n
 
 /** Whether nothing is spoken before this place. */
 export function isStart(doc: DocText, { s, w }: Position): boolean {
-  if (doc.firstPending !== undefined && doc.firstPending < refOf(doc, { s, w }).page) return false
+  if (doc.pending && doc.pending[0] < refOf(doc, { s, w }).page) return false
   const silent = (words: { spoken: string }[]) => words.every((x) => !x.spoken)
   return silent(doc.sentences[s].words.slice(0, Math.max(0, w))) && doc.sentences.slice(0, s).every((x) => silent(x.words))
 }
