@@ -4,6 +4,7 @@ import { env as models } from '@huggingface/transformers'
 import { env, KokoroTTS } from 'kokoro-js'
 import { KOKORO_MODEL, type FromWorker, type ToWorker } from './kokoroModel'
 import { hasEndlessWord, isPronounceable, SAMPLE_RATE, speakText, TooLongError } from './speech'
+import { checkVoiceFiles } from './voiceFile'
 
 const MAX_TOKENS = 512 // 510 sounds, and a marker at each end
 
@@ -14,13 +15,7 @@ const post = (message: FromWorker, transfer: Transferable[] = []) => self.postMe
 // The app serves these itself (see vite.config.ts). The default is a public CDN.
 env.wasmPaths = new URL(`${import.meta.env.BASE_URL}ort/`, location.href).href
 
-// kokoro-js would save an error page as if it were the voice, and keep using it.
-const originalFetch = self.fetch
-self.fetch = async (...args) => {
-  const response = await originalFetch(...args)
-  if (!response.ok && String(args[0]).includes('/voices/')) throw new Error(`the voice could not be downloaded (${response.status})`)
-  return response
-}
+self.fetch = checkVoiceFiles(self.fetch.bind(self))
 
 let tts: KokoroTTS
 let cancelled = false

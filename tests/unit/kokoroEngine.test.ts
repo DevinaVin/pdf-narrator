@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createKokoroEngine, isPhoneOrTablet, modelCached, naturalLiveSupported } from '../../src/tts/kokoroEngine'
+import { cachedVoices, createKokoroEngine, isPhoneOrTablet, modelCached, naturalLiveSupported } from '../../src/tts/kokoroEngine'
 
 class FakeWorker {
   static all: FakeWorker[] = []
@@ -234,6 +234,22 @@ describe('modelCached', () => {
     expect(await modelCached('webgpu')).toBe(false)
     vi.stubGlobal('caches', { has: async () => { throw new DOMException('blocked', 'SecurityError') } })
     expect(await modelCached('webgpu')).toBe(false)
+  })
+})
+
+describe('cachedVoices', () => {
+  const url = (id: string) => `https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/voices/${id}.bin`
+
+  it('lists the voices whose files kokoro-js has saved, which it keeps in a cache of its own', async () => {
+    const saved = [url('bm_george'), url('af_bella')]
+    const open = vi.fn(async () => ({ match: async (u: string) => (saved.includes(u) ? new Response('x') : undefined) }))
+    vi.stubGlobal('caches', { has: async (name: string) => name === 'kokoro-voices', open })
+    expect(await cachedVoices()).toEqual(['af_bella', 'bm_george'])
+    vi.stubGlobal('caches', { has: async () => false, open })
+    expect(await cachedVoices()).toEqual([])
+    expect(open).toHaveBeenCalledTimes(1)
+    vi.stubGlobal('caches', undefined)
+    expect(await cachedVoices()).toEqual([])
   })
 })
 

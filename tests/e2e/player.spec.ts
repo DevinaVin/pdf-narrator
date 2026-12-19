@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { asFile, longPdf } from './pdfs'
-import { audio, button, clickWord, FIRST, markedWord, openNotes, play, reading, sounding, speed, spoken, spokenWith, watchAudio, type Hooks } from './reader'
+import { audio, button, clickWord, FIRST, finishLoading, markedWord, openNotes, openWithDevice, play, reading, said, savedModel, sounding, speed, spoken, spokenWith, watchAudio, type Hooks } from './reader'
 
 test.beforeEach(({ page }) => watchAudio(page))
 
@@ -248,41 +248,10 @@ for (const width of [375, 1440]) {
 }
 
 test.describe('with device voices', () => {
-  /** A device with two voices, which are never heard, a graphics card, and no way to reach the model. */
-  async function setup(page: Page, voices = ['Samantha', 'Daniel'], late = false) {
-    let answer: 'hang' | 'fail' = 'hang'
-    const asked: string[] = []
-    await page.context().route(/huggingface|hf\.co/, (route) => {
-      asked.push(route.request().url())
-      if (answer === 'fail') return route.abort()
-    })
-    await page.addInitScript(([names, late]) => {
-      const w = window as unknown as Hooks
-      w.__said = []
-      let timer = 0
-      const synth = {
-        paused: false, pending: false, speaking: false,
-        getVoices: () => (late && !(window as { __voices?: boolean }).__voices ? [] : names).map((name) => ({ name, voiceURI: name, lang: 'en-US', localService: !name.includes('Online'), default: false })),
-        addEventListener() {}, removeEventListener() {}, resume() {},
-        speak(u: { text: string; voice: { name: string }; onstart(): void; onend(): void }) {
-          synth.speaking = true
-          w.__said.push(`${u.voice.name}: ${u.text}`)
-          timer = window.setTimeout(() => { synth.speaking = false; u.onend() }, 1500)
-        },
-        cancel() { clearTimeout(timer); synth.speaking = false },
-      }
-      Object.defineProperty(window, 'speechSynthesis', { value: synth })
-      window.SpeechSynthesisUtterance = class { constructor(public text: string) {} } as unknown as typeof SpeechSynthesisUtterance
-      Object.defineProperty(navigator, 'gpu', { value: { requestAdapter: async () => ({ info: { isFallbackAdapter: false } }) } })
-    }, [voices, late] as const)
-    await openNotes(page, '')
-    return { asked, fail: () => (answer = 'fail') }
-  }
-  const said = (page: Page) => page.evaluate(() => (window as unknown as Hooks).__said)
   const get = /^Get natural voices \(326 MB, one time\)$/
 
   test('reads with the first one, and asks before downloading anything', async ({ page }) => {
-    const { asked } = await setup(page)
+    const { asked } = await openWithDevice(page)
     await play(page)
     await expect.poll(() => said(page)).toEqual([`Samantha: ${FIRST[0]}`])
     await expect.poll(() => said(page)).toHaveLength(2)
@@ -294,7 +263,7 @@ test.describe('with device voices', () => {
   })
 
   test('a download can be cancelled, fails with a message, and leaves a picked voice alone', async ({ page }) => {
-    const { asked, fail } = await setup(page)
+    const { asked, fail } = await openWithDevice(page)
     await play(page)
     await button(page, /^Voice/).click()
     await button(page, get).click()
@@ -320,7 +289,7 @@ test.describe('with device voices', () => {
   })
 
   test('a click before the browser has found its voices is not lost', async ({ page }) => {
-    await setup(page, undefined, true)
+    await openWithDevice(page, undefined, true)
     await clickWord(page, 0, 0, 'Biology notes cover how living things grow and', 'cover')
     expect(await markedWord(page)).toBe('cover')
     await expect(page.getByRole('dialog')).toHaveCount(0)
@@ -329,44 +298,18 @@ test.describe('with device voices', () => {
   })
 
   test('without any voice, a click keeps the place and offers the download', async ({ page }) => {
-    await setup(page, [])
+    await openWithDevice(page, [])
     await expect(page.getByText('This device has no English voice. Get the natural voices to start listening.')).toBeVisible({ timeout: 8000 })
     await clickWord(page, 0, 0, 'Biology notes cover how living things grow and', 'cover')
     await expect(page.getByRole('dialog')).toBeVisible()
     expect(await markedWord(page)).toBe('cover')
   })
 
-  /** The model is already on the device, run by a worker that does what the test says. */
-  async function savedModel(page: Page) {
-    await page.addInitScript(() => {
-      const w = window as unknown as { __loaded: () => void; __loads: number; __workMs: number }
-      w.__loads = 0
-      w.__workMs = 0
-      const file = () => new Response('x', { headers: { 'content-length': '1' } })
-      Object.defineProperty(window, 'caches', { value: { has: async () => true, open: async () => ({ match: async () => file() }) } })
-      const Original = window.Worker
-      window.Worker = function (url: string | URL, options?: WorkerOptions) {
-        if (!String(url).includes('kokoro')) return new Original(url, options)
-        w.__loads++
-        const worker = {
-          terminate() {},
-          onmessage: (_: { data: unknown }) => {},
-          postMessage(m: { type: string }) {
-            if (m.type === 'load') w.__loaded = () => worker.onmessage({ data: { type: 'ready', voiceIds: ['af_heart'] } })
-            // A tenth of a second of speech, which takes __workMs to make.
-            if (m.type === 'speak') setTimeout(() => worker.onmessage({ data: { type: 'clip', samples: new Float32Array(2400), sampleRate: 24000 } }), w.__workMs)
-          },
-        }
-        return worker
-      } as unknown as typeof Worker
-    })
-  }
-  const finishLoading = (page: Page) => page.evaluate(() => (window as unknown as { __loaded: () => void }).__loaded())
   const loads = (page: Page) => page.evaluate(() => (window as unknown as { __loads: number }).__loads)
 
   test('play pressed while the saved natural voice loads is kept, unless it is taken back', async ({ page }) => {
     await savedModel(page)
-    await setup(page, [])
+    await openWithDevice(page, [])
     await expect(page.getByText('Getting the natural voices ready.')).toBeVisible({ timeout: 8000 })
     await clickWord(page, 0, 0, 'Biology notes cover how living things grow and', 'cover')
     await expect(page.getByRole('dialog')).toHaveCount(0)
@@ -384,7 +327,7 @@ test.describe('with device voices', () => {
 
   test('a press that was taken back starts nothing', async ({ page }) => {
     await savedModel(page)
-    await setup(page, [])
+    await openWithDevice(page, [])
     await expect(page.getByText('Getting the natural voices ready.')).toBeVisible({ timeout: 8000 })
     await play(page)
     await button(page, 'Pause').click()
@@ -397,7 +340,7 @@ test.describe('with device voices', () => {
   for (const voices of [['Samantha'], []]) {
     test(`slow natural voices are ${voices.length ? 'left out, and can be tried again' : 'used for want of another, with the same notice'}`, async ({ page }) => {
       await savedModel(page)
-      await setup(page, voices)
+      await openWithDevice(page, voices)
       const slow = page.getByText('Natural voices are slow on this device. Best results: make the MP3 on a faster computer.')
       await page.evaluate(() => ((window as unknown as { __workMs: number }).__workMs = 120))
       await finishLoading(page)
@@ -415,7 +358,7 @@ test.describe('with device voices', () => {
   }
 
   test('an online voice is used only when picked, and says what it does', async ({ page }) => {
-    await setup(page, ['Microsoft Aria Online (Natural)'])
+    await openWithDevice(page, ['Microsoft Aria Online (Natural)'])
     await expect(page.getByText('Choose a voice to start listening.')).toBeVisible()
     await button(page, 'Choose a voice').click()
     await expect(page.getByText('A voice marked online sends the text it reads to the company that provides it.')).toBeVisible()

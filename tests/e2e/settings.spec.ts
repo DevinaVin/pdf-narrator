@@ -1,12 +1,17 @@
 import { expect, test, type Page } from '@playwright/test'
-import { asFile, fixture, longPdf } from './pdfs'
-import { button, clickWord, FIRST, markedWord, openNotes, play, reading, sounding, speed, spoken, spokenWith, watchAudio } from './reader'
+import { asFile, columnsPdf, fixture, FOOTER, footersPdf } from './pdfs'
+import { button, clickWord, finishLoading, FIRST, markedWord, openNotes, openWithDevice, play, reading, said, savedModel, sounding, speed, spoken, spokenWith, watchAudio } from './reader'
 
 const LINE = 'When conditions are good, it can split in'
 const REST = 'good, it can split in under an hour.'
 const offer = (page: Page) => page.getByText(/^Resume from page/)
 const skipHeaders = (page: Page) => page.getByRole('checkbox', { name: 'Skip headers and page numbers' })
 const places = (page: Page) => page.evaluate(() => Object.entries(localStorage).filter(([k]) => k.startsWith('pdfnarrator:resume:')))
+
+const openPdf = async (page: Page, name: string, bytes: Uint8Array) => {
+  await page.locator('input[type=file]').setInputFiles(asFile(name, bytes))
+  await expect(page.getByRole('heading', { name })).toBeVisible()
+}
 
 test.beforeEach(({ page }) => watchAudio(page))
 
@@ -66,9 +71,24 @@ test('playing or clicking a word answers the offer, and only reading replaces th
   await comeBack(page)
   const before = await places(page)
   await button(page, 'Next sentence').click() // looks around, without reading
+  await page.keyboard.press('ArrowRight')
+  expect(await reading(page)).not.toBeUndefined()
   expect(await places(page)).toEqual(before)
-  await openNotes(page)
   await expect(offer(page)).toBeVisible()
+  await button(page, 'Resume').click()
+  await expect.poll(() => spoken(page)).toEqual([REST])
+
+  await openNotes(page)
+  await expect.poll(async () => {
+    await page.keyboard.press('ArrowRight') // does nothing until the voices are there
+    return reading(page)
+  }).toContain('Summary') // the last sentence
+  expect(await places(page)).toHaveLength(1)
+  await button(page, 'Start over').click()
+  await expect.poll(() => spoken(page)).toEqual([FIRST[0]])
+  await expect(offer(page)).toHaveCount(0)
+
+  await comeBack(page)
   await play(page)
   await expect(offer(page)).toHaveCount(0)
   await expect.poll(() => spoken(page)).toEqual([FIRST[0]])
@@ -183,28 +203,34 @@ test('everything works with storage blocked', async ({ page }) => {
 test('slow hashing holds nothing up, and never speaks for another file', async ({ page }) => {
   await comeBack(page)
   await page.addInitScript(() => {
-    const w = window as unknown as { __hashes: (() => void)[] }
+    const w = window as unknown as { __hashes: (() => void)[]; __hashed: number }
     w.__hashes = []
+    w.__hashed = 0
     const digest = crypto.subtle.digest.bind(crypto.subtle)
     crypto.subtle.digest = async (...args) => {
       await new Promise<void>((r) => w.__hashes.push(r))
-      return digest(...args)
+      const hash = await digest(...args)
+      w.__hashed++
+      return hash
     }
   })
   const hashes = () => page.evaluate(() => (window as unknown as { __hashes: unknown[] }).__hashes.length)
   const finish = (i: number) => page.evaluate((i) => (window as unknown as { __hashes: (() => void)[] }).__hashes[i](), i)
   await openNotes(page) // shows the pages while the first hash is still missing
   await expect.poll(hashes).toBe(1)
-  await page.locator('input[type=file]').setInputFiles(asFile('long.pdf', await longPdf(2)))
-  await expect(page.getByTestId('page-2')).toHaveCount(0)
+  await openPdf(page, 'columns.pdf', await columnsPdf()) // has text at the saved place too
   await expect.poll(hashes).toBe(2)
   await finish(0)
-  await page.waitForTimeout(200)
-  await expect(offer(page)).toHaveCount(0)
+  // What follows the hash has happened after a few frames.
+  expect(await page.evaluate(async () => {
+    while (!(window as unknown as { __hashed: number }).__hashed) await new Promise(requestAnimationFrame)
+    for (let i = 0; i < 10; i++) await new Promise(requestAnimationFrame)
+    return document.querySelector('.player')!.textContent
+  })).not.toContain('Resume')
 
   // A place read before the hash is known is saved once it is.
-  await play(page)
-  await expect.poll(() => spoken(page)).toHaveLength(2)
+  await page.getByTestId('page-0').locator('[data-item]', { hasText: 'lefty ends.' }).click()
+  await expect.poll(() => spoken(page)).toHaveLength(1)
   expect(await places(page)).toHaveLength(1)
   await finish(1)
   await expect.poll(() => places(page)).toHaveLength(2)
@@ -235,3 +261,91 @@ for (const width of [375, 1440]) {
     await expect(skipHeaders(page)).toBeInViewport()
   })
 }
+
+test('opening another file in the middle of a sentence leaves the place in the first alone', async ({ page }) => {
+  await openNotes(page)
+  await clickWord(page, 1, 1, LINE, 'good,')
+  await expect.poll(() => places(page)).toHaveLength(1)
+  const [first] = await places(page)
+  expect(await sounding(page)).toBe(1)
+  await openPdf(page, 'footers.pdf', await footersPdf(true))
+  expect(await places(page)).toEqual([first])
+  await page.getByTestId('page-1').locator('[data-item]', { hasText: 'Page number 2' }).click()
+  await expect.poll(() => places(page)).toHaveLength(2)
+  expect(await places(page)).toContainEqual(first)
+})
+
+test('skipping a footer that is being read, with nothing after it, is the end', async ({ page }) => {
+  await openNotes(page)
+  await openPdf(page, 'footers.pdf', await footersPdf(true))
+  await button(page, /^Voice/).click()
+  await skipHeaders(page).uncheck()
+  await page.keyboard.press('Escape')
+  await page.getByTestId('page-2').scrollIntoViewIfNeeded() // its text is there only when it is near
+  await page.getByTestId('page-2').locator('[data-item]', { hasText: 'Sheet 3' }).click()
+  await expect.poll(() => places(page)).toHaveLength(1)
+  await button(page, /^Voice/).click()
+  await skipHeaders(page).check()
+  await expect(page.getByText('End of the document')).toBeAttached()
+  expect(await reading(page)).toBe('Page number 3 has text.')
+  expect(await sounding(page)).toBe(0)
+  expect(await places(page)).toEqual([])
+  await page.keyboard.press('Escape')
+  await play(page)
+  await expect.poll(async () => (await spoken(page)).at(-1)).toBe('Page number 1 has text.')
+})
+
+test('a document of nothing but headers is read all the same', async ({ page }) => {
+  await openNotes(page)
+  await openPdf(page, 'only.pdf', await footersPdf(false))
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await play(page)
+  await expect.poll(async () => (await spoken(page))[0]).toContain(FOOTER(1))
+  await button(page, /^Voice/).click()
+  await expect(skipHeaders(page)).toBeChecked()
+  await openNotes(page)
+  await button(page, /^Voice/).click()
+  await expect(skipHeaders(page)).toBeChecked()
+})
+
+test('another tab does not bring an online voice back', async ({ page, context }) => {
+  const online = ['Microsoft Aria Online (Natural)']
+  const aria = 'Aria, natural (US) · online'
+  await openWithDevice(page, online)
+  await button(page, 'Choose a voice').click()
+  await page.getByRole('radio', { name: aria }).click()
+  const second = await context.newPage()
+  await openWithDevice(second, online)
+  await button(second, /^Voice: Aria/).click()
+  await button(second, /^Get natural voices/).click()
+  await speed(page, '1.5')
+
+  const later = await context.newPage()
+  await openWithDevice(later, online)
+  await expect(later.getByText('Choose a voice to start listening.')).toBeVisible()
+  await expect(later.getByRole('slider', { name: 'Speed' })).toHaveValue('1.5')
+  await play(later)
+  expect(await said(later)).toEqual([])
+})
+
+test('gets the file of a saved voice only when it is played, and offline other voices go on', async ({ page, context }) => {
+  await page.addInitScript(() => localStorage.setItem('pdfnarrator:settings:v1', '{"naturalId":"bm_george"}'))
+  await savedModel(page, ['af_heart'])
+  const { asked, fail } = await openWithDevice(page, [])
+  await expect(page.getByText('Getting the natural voices ready.')).toBeVisible({ timeout: 8000 })
+  await finishLoading(page)
+  await expect(button(page, /^Voice: George/)).toBeVisible()
+  expect(asked).toEqual([])
+
+  await context.setOffline(true)
+  fail()
+  await play(page)
+  await expect(page.getByRole('alert')).toHaveText("You're offline, and this voice needs the internet. Reconnect, or choose another voice.")
+  expect(asked.every((url) => url.endsWith('bm_george.bin'))).toBe(true)
+  await button(page, /^Voice/).click()
+  await page.getByRole('radio', { name: /^Heart/ }).click()
+  await page.keyboard.press('Escape')
+  await play(page)
+  await expect.poll(() => sounding(page)).toBe(1)
+  await expect(page.getByRole('alert')).toHaveCount(0)
+})

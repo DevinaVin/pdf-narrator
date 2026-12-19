@@ -22,18 +22,20 @@ export function useReader(doc: Doc | null, listening: Listening, voices: Listeni
     if (!doc || at?.doc.file !== doc.file) return null // never a place in the document before
     return at.doc.text === doc.text ? at.position : movePlace(at.doc.text, at.position, doc.text)
   }, [at, doc])
+  /** Nothing is left to read from the place on, now that the text has changed. */
+  const pastEnd = !!at && at.doc.file === doc?.file && !position
   const [problem, setProblem] = useState<string | null>(null)
-  const latest = useRef({ doc, voiceId, rate, player, position, searching })
+  const latest = useRef({ doc, voiceId, rate, player, position, pastEnd, searching })
   /** What to read as soon as there is a player: set when play is pressed while voices are still being found or loaded. */
   const waiting = useRef<OpenFile | null>(null)
   useLayoutEffect(() => {
-    latest.current = { doc, voiceId, rate, player, position, searching }
+    latest.current = { doc, voiceId, rate, player, position, pastEnd, searching }
   })
 
   const readable = !!doc?.text.sentences.length && voiceId !== null
   useEffect(() => {
     if (!doc || !readable) return
-    const { voiceId, rate, position } = latest.current
+    const { voiceId, rate, position, pastEnd } = latest.current
     const next = new Player(doc.text, listening.engineOf(voiceId!), {
       voiceId: voiceId!, rate, title: doc.file.name, start: position ?? undefined,
     })
@@ -66,7 +68,11 @@ export function useReader(doc: Doc | null, listening: Listening, voices: Listeni
     const asked = waiting.current === doc.file
     waiting.current = null
     if (asked) setState('paused') // what the player really is, until it says otherwise
-    if (asked && position) next.playFrom(position)
+    if (asked && pastEnd) {
+      bookmark.save(null)
+      setAt({ doc, position: { s: doc.text.sentences.length - 1, w: -1 } })
+      next.finish()
+    } else if (asked && position) next.playFrom(position)
     else if (asked) next.resume()
     const leave = () => next.pause() // some browsers go on speaking after the page is gone
     window.addEventListener('pagehide', leave)
@@ -74,7 +80,7 @@ export function useReader(doc: Doc | null, listening: Listening, voices: Listeni
       window.removeEventListener('pagehide', leave)
       const { current } = latest
       if (current.doc !== doc && current.doc?.file === doc.file) { // the same file with another text
-        if (isActive() && current.position) waiting.current = doc.file
+        if (isActive()) waiting.current = doc.file
         if (now === 'ended') setAt((current.position = null)) // playing then starts at the beginning, as before
       }
       next.destroy()

@@ -43,6 +43,24 @@ describe('settings', () => {
     expect(loadSettings()).toEqual(mine)
   })
 
+  it('writes only what changed, over what another tab has saved meanwhile', () => {
+    const choice = { prefer: 'device', naturalId: 'af_bella', deviceId: 'aria' } as const
+    saveSettings(choice)
+    saveSettings({ ...choice, prefer: 'natural' }) // another tab
+    saveSettings({ rate: 1.5 })
+    saveSettings({ skipHeaders: false })
+    saveSettings({ slow: true })
+    expect(loadSettings()).toEqual({ prefer: 'natural', naturalId: 'af_bella', deviceId: 'aria', rate: 1.5, skipHeaders: false, slow: true })
+  })
+
+  it('writes nothing but the change itself', () => {
+    saveSettings({ slow: true })
+    expect(JSON.parse(storage.getItem(SETTINGS)!)).toEqual({ slow: true })
+    storage.setItem(SETTINGS, '{"prefer":"natural","naturalId":"af_bella","deviceId":"aria"}')
+    saveSettings({ slow: false })
+    expect(JSON.parse(storage.getItem(SETTINGS)!)).toEqual({ prefer: 'natural', naturalId: 'af_bella', deviceId: 'aria', slow: false })
+  })
+
   it('replaces only the fields that are wrong', () => {
     const good = { prefer: 'device', naturalId: 'bm_george', deviceId: 'dan', rate: 1.4, slow: true, skipHeaders: false }
     const wrong: Record<string, unknown[]> = {

@@ -13,7 +13,11 @@ export default defineConfig({
     baseURL: 'http://localhost:4173/pdf-narrator/',
     trace: 'on-first-retry',
   },
-  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
+  projects: [{
+    name: 'chromium',
+    // Never a sound, and a clock for it that runs even where the computer has no working sound output.
+    use: { ...devices['Desktop Chrome'], launchOptions: { args: ['--disable-audio-output'] } },
+  }],
   webServer: {
     command: 'npm run build && npm run preview -- --port 4173 --strictPort',
     url: 'http://localhost:4173/pdf-narrator/',

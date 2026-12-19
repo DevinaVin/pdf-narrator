@@ -153,6 +153,21 @@ export async function modelCached(mode: KokoroMode): Promise<boolean> {
   }
 }
 
+/** The natural voices whose files are on this device. kokoro-js gets each when it is first used, and keeps them apart from the model. */
+export async function cachedVoices(): Promise<string[]> {
+  const saved = 'kokoro-voices'
+  try {
+    if (!(await caches.has(saved))) return []
+    const cache = await caches.open(saved)
+    const files = await Promise.all(
+      KOKORO_VOICES.map(({ id }) => cache.match(`https://huggingface.co/${KOKORO_MODEL.webgpu.repo}/resolve/main/voices/${id}.bin`)),
+    )
+    return KOKORO_VOICES.filter((_, i) => files[i]).map((v) => v.id)
+  } catch {
+    return []
+  }
+}
+
 type Device = Pick<Navigator, 'userAgent' | 'platform' | 'maxTouchPoints'>
 
 /** iPads say they are Macs, and Android tablets can say they are Linux computers. */

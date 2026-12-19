@@ -10,7 +10,7 @@ const settle = async () => {
   for (let i = 0; i < 20; i++) await Promise.resolve()
 }
 
-function setup({ voices = [device('sam'), device('dan')], supported = true, cached = false, factor = 0.1 as number | number[] | Error, settings = {} as Partial<Settings> } = {}) {
+function setup({ voices = [device('sam'), device('dan')], supported = true, cached = false, factor = 0.1 as number | number[] | Error, files = KOKORO_VOICES.map((v) => v.id), settings = {} as Partial<Settings> } = {}) {
   const listeners: ((f: number) => void)[] = []
   let load = { resolve: () => {}, reject: (_: Error) => {} }
   let changed = () => {}
@@ -19,7 +19,7 @@ function setup({ voices = [device('sam'), device('dan')], supported = true, cach
     voices: () => KOKORO_VOICES,
     ready: vi.fn(() => new Promise<void>((resolve, reject) => (load = { resolve, reject }))),
     onProgress: vi.fn((cb: (f: number) => void) => void listeners.push(cb)),
-    synthesize: vi.fn(),
+    synthesize: vi.fn(async (_text: string, _voiceId: string, _signal: AbortSignal) => ({ samples: new Float32Array(1), sampleRate: 1 })),
     dispose: vi.fn(() => load.reject(aborted())),
   }
   const system = {
@@ -29,7 +29,8 @@ function setup({ voices = [device('sam'), device('dan')], supported = true, cach
     speak: vi.fn(),
     onVoicesChanged: (cb: () => void) => ((changed = cb), () => {}),
   }
-  const speedFactor = vi.fn(async () => {
+  const save = vi.fn()
+  const speedFactor = vi.fn(async (_engine: unknown, _voiceId: string) => {
     if (factor instanceof Error) throw factor
     return Array.isArray(factor) ? factor.shift()! : factor
   })
@@ -37,11 +38,13 @@ function setup({ voices = [device('sam'), device('dan')], supported = true, cach
     system, natural,
     naturalSupported: async () => supported,
     naturalCached: async () => cached,
+    cachedVoices: async () => files,
     speedFactor,
-  }, settings)
+  }, settings, save)
   listening.start()
   return {
-    listening, natural, system, speedFactor,
+    listening, natural, system, speedFactor, save,
+    setFactor: (f: typeof factor) => { factor = f },
     now: () => listening.state,
     progress: (f: number) => listeners.forEach((cb) => cb(f)),
     done: async () => { load.resolve(); await settle() },
@@ -75,7 +78,7 @@ describe('at the start', () => {
     expect(t.now()).toMatchObject({ natural: 'starting', voiceId: 'sam' })
     await t.done()
     expect(t.now()).toMatchObject({ natural: 'ready', voiceId: 'af_heart' })
-    expect(t.listening.engineOf('af_heart')).toBe(t.natural)
+    expect(t.listening.engineOf('af_heart').kind).toBe('buffer')
   })
 
   it('offers nothing where natural voices cannot run', async () => {
@@ -280,13 +283,120 @@ describe('getting natural voices', () => {
     expect(online.now()).toMatchObject({ natural: 'ready', slow: true, voiceId: 'af_heart' })
   })
 
-  it('reports a speed check that fails', async () => {
-    const t = setup({ factor: new Error('Failed to fetch') })
+  it('reports a speed check that fails, unless only the file of the voice was missing', async () => {
+    const t = setup({ factor: new Error('the graphics device was lost') })
     await settle()
     t.listening.download()
     await t.done()
     expect(t.now().natural).toBe('failed')
+
+    const offline = setup({ factor: new Error('Failed to fetch') })
+    await settle()
+    offline.listening.download()
+    await offline.done()
+    expect(offline.now()).toMatchObject({ natural: 'ready', slow: false, problem: null })
   })
+})
+
+describe('the files of single voices', () => {
+  const { signal } = new AbortController()
+  const speak = (t: ReturnType<typeof setup>, id = 'af_heart') => (t.listening.engineOf(id) as typeof t.natural).synthesize('Hi.', id, signal)
+
+  it('measures with the chosen voice at the start, or with another one that is there', async () => {
+    const t = setup({ cached: true, settings: { naturalId: 'bm_george' } })
+    await settle()
+    await t.done()
+    expect(t.speedFactor.mock.calls.map((c) => c[1])).toEqual(['bm_george'])
+    const other = setup({ cached: true, files: ['bf_emma'], settings: { naturalId: 'bm_george' } })
+    await settle()
+    await other.done()
+    expect(other.speedFactor.mock.calls.map((c) => c[1])).toEqual(['bf_emma'])
+    expect(other.now()).toMatchObject({ natural: 'ready', voiceId: 'bm_george' })
+  })
+
+  it('without any, offers the voices and measures once, when the first is played', async () => {
+    const t = setup({ cached: true, files: [] })
+    await settle()
+    await t.done()
+    expect(t.now()).toMatchObject({ natural: 'ready', voiceId: 'af_heart' })
+    expect(t.speedFactor).not.toHaveBeenCalled()
+    await Promise.all([speak(t, 'bf_emma'), speak(t, 'bf_emma')])
+    await speak(t)
+    expect(t.speedFactor.mock.calls.map((c) => c[1])).toEqual(['bf_emma'])
+    expect(t.natural.synthesize).toHaveBeenCalledTimes(3)
+    expect(t.save).toHaveBeenLastCalledWith({ slow: false })
+  })
+
+  it('goes to the device voice when they turn out slow then, once the clip in progress is done', async () => {
+    const t = setup({ cached: true, files: [], factor: 0.9 })
+    await settle()
+    await t.done()
+    let finish = () => {}
+    t.natural.synthesize.mockImplementation(() => new Promise((resolve) => (finish = () => resolve({ samples: new Float32Array(1), sampleRate: 1 }))))
+    const clip = speak(t)
+    await settle()
+    expect(t.now()).toMatchObject({ natural: 'slow', slow: true, voiceId: 'sam' })
+    expect(t.natural.dispose).not.toHaveBeenCalled()
+    finish()
+    await clip
+    expect(t.natural.dispose).toHaveBeenCalledTimes(1)
+    expect(t.save.mock.calls).toEqual([[{ slow: true }]])
+  })
+
+  it('a missing file fails that clip only, and the next one is measured', async () => {
+    const t = setup({ cached: true, files: [], factor: new Error('Failed to fetch') })
+    await settle()
+    await t.done()
+    t.natural.synthesize.mockRejectedValueOnce(new Error('Failed to fetch'))
+    await expect(speak(t)).rejects.toThrow('Failed to fetch')
+    expect(t.now()).toMatchObject({ natural: 'ready', slow: false, voiceId: 'af_heart' })
+    t.setFactor(0.2)
+    await speak(t, 'bf_emma')
+    expect(t.speedFactor.mock.calls.map((c) => c[1])).toEqual(['af_heart', 'bf_emma'])
+    expect(t.now().natural).toBe('ready')
+  })
+
+  it('stops waiting for the measurement at once when a clip is not wanted any more', async () => {
+    const t = setup({ cached: true, files: [] })
+    await settle()
+    await t.done()
+    t.speedFactor.mockReturnValue(new Promise(() => {}))
+    const stop = new AbortController()
+    const clip = (t.listening.engineOf('af_heart') as typeof t.natural).synthesize('Hi.', 'af_heart', stop.signal)
+    stop.abort()
+    await expect(clip).rejects.toMatchObject({ name: 'AbortError' })
+    expect(t.natural.synthesize).not.toHaveBeenCalled()
+  })
+})
+
+it('leaves no abort listeners behind', async () => {
+  const t = setup({ cached: true, files: [] })
+  await settle()
+  await t.done()
+  const { signal } = new AbortController()
+  const added = vi.spyOn(signal, 'addEventListener')
+  const removed = vi.spyOn(signal, 'removeEventListener')
+  await (t.listening.engineOf('af_heart') as typeof t.natural).synthesize('Hi.', 'af_heart', signal)
+  expect(added).toHaveBeenCalledTimes(1)
+  expect(removed).toHaveBeenCalledWith('abort', added.mock.calls[0][1])
+})
+
+it('saves what the reader chose, the voice as a whole, and never a fallback', async () => {
+  const t = setup({ settings: { prefer: 'device', deviceId: 'gone' } })
+  await settle()
+  t.setVoices([device('dan')])
+  expect(t.now().voiceId).toBe('dan')
+  expect(t.save).not.toHaveBeenCalled()
+  t.listening.setRate(1.3)
+  t.listening.choose('dan')
+  t.listening.choose('bm_george')
+  t.listening.download() // says it again, since another tab may have saved something else
+  expect(t.save.mock.calls.map((c) => c[0])).toEqual([
+    { rate: 1.3 },
+    { prefer: 'device', naturalId: 'af_heart', deviceId: 'dan' },
+    { prefer: 'natural', naturalId: 'bm_george', deviceId: 'dan' },
+    { prefer: 'natural', naturalId: 'bm_george', deviceId: 'dan' },
+  ])
 })
 
 it('tells subscribers about each change, with a new state object', async () => {

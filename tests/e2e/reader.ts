@@ -48,3 +48,71 @@ export async function clickWord(page: Page, n: number, line: number, text: strin
   const scale = (await sheet.boundingBox())!.width / 612
   await sheet.click({ position: { x: x * scale, y: notesLineY(line) * scale } })
 }
+
+/** A device with two voices, which are never heard, a graphics card, and no way to reach the model. */
+export async function openWithDevice(page: Page, voices = ['Samantha', 'Daniel'], late = false) {
+  let answer: 'hang' | 'fail' = 'hang'
+  const asked: string[] = []
+  await page.context().route(/huggingface|hf\.co/, (route) => {
+    asked.push(route.request().url())
+    if (answer === 'fail') return route.abort()
+  })
+  await page.addInitScript(([names, late]) => {
+    const w = window as unknown as Hooks
+    w.__said = []
+    let timer = 0
+    const synth = {
+      paused: false, pending: false, speaking: false,
+      getVoices: () => (late && !(window as { __voices?: boolean }).__voices ? [] : names).map((name) => ({ name, voiceURI: name, lang: 'en-US', localService: !name.includes('Online'), default: false })),
+      addEventListener() {}, removeEventListener() {}, resume() {},
+      speak(u: { text: string; voice: { name: string }; onstart(): void; onend(): void }) {
+        synth.speaking = true
+        w.__said.push(`${u.voice.name}: ${u.text}`)
+        timer = window.setTimeout(() => { synth.speaking = false; u.onend() }, 1500)
+      },
+      cancel() { clearTimeout(timer); synth.speaking = false },
+    }
+    Object.defineProperty(window, 'speechSynthesis', { value: synth })
+    window.SpeechSynthesisUtterance = class { constructor(public text: string) {} } as unknown as typeof SpeechSynthesisUtterance
+    Object.defineProperty(navigator, 'gpu', { value: { requestAdapter: async () => ({ info: { isFallbackAdapter: false } }) } })
+  }, [voices, late] as const)
+  await openNotes(page, '')
+  return { asked, fail: () => (answer = 'fail') }
+}
+export const said = (page: Page) => page.evaluate(() => (window as unknown as Hooks).__said)
+
+/** The model is already on the device, with the files of some voices, run by a worker that does what the test says. */
+export async function savedModel(page: Page, voiceFiles = ['af_heart', 'bm_george']) {
+  await page.addInitScript((voiceFiles) => {
+    const w = window as unknown as { __loaded: () => void; __loads: number; __workMs: number }
+    w.__loads = 0
+    w.__workMs = 0
+    const file = () => new Response('x', { headers: { 'content-length': '1' } })
+    Object.defineProperty(window, 'caches', { value: { has: async () => true, open: async () => ({ match: async (url: string) => (!url.includes('/voices/') || voiceFiles.some((v) => url.endsWith(`/${v}.bin`)) ? file() : undefined) }) } })
+    const Original = window.Worker
+    window.Worker = function (url: string | URL, options?: WorkerOptions) {
+      if (!String(url).includes('kokoro')) return new Original(url, options)
+      w.__loads++
+      const worker = {
+        terminate() {},
+        onmessage: (_: { data: unknown }) => {},
+        async postMessage(m: { type: string; voiceId: string }) {
+          if (m.type === 'load') w.__loaded = () => worker.onmessage({ data: { type: 'ready', voiceIds: ['af_heart', 'bm_george'] } })
+          // Like kokoro-js, gets the file of a voice when it is first needed.
+          if (m.type === 'speak' && !voiceFiles.includes(m.voiceId)) {
+            try {
+              await fetch(`https://huggingface.co/voices/${m.voiceId}.bin`)
+              voiceFiles.push(m.voiceId)
+            } catch (e) {
+              return worker.onmessage({ data: { type: 'error', message: (e as Error).message } })
+            }
+          }
+          // A tenth of a second of speech, which takes __workMs to make.
+          if (m.type === 'speak') setTimeout(() => worker.onmessage({ data: { type: 'clip', samples: new Float32Array(2400), sampleRate: 24000 } }), w.__workMs)
+        },
+      }
+      return worker
+    } as unknown as typeof Worker
+  }, voiceFiles)
+}
+export const finishLoading = (page: Page) => page.evaluate(() => (window as unknown as { __loaded: () => void }).__loaded())

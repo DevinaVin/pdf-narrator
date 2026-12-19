@@ -1,8 +1,9 @@
+import { abortError } from '../tts/abort'
 import { LIVE_OK_FACTOR } from '../tts/speedCheck'
 import type { SystemEngine } from '../tts/systemEngine'
 import type { BufferEngine, Voice, VoiceEngine } from '../tts/types'
 import { KOKORO_VOICES } from '../tts/voices'
-import { downloadProblem } from './problems'
+import { downloadProblem, isNetwork } from './problems'
 
 /** What the reader chose. Everything worth keeping between visits is here. */
 export interface Settings {
@@ -15,6 +16,10 @@ export interface Settings {
   /** Natural voices were measured to be too slow here, which spares loading them on the next visit just to find out again. */
   slow: boolean
 }
+
+/** Goes together: half of one choice and half of another could be a voice that nobody picked. */
+type VoiceChoice = Pick<Settings, 'prefer' | 'naturalId' | 'deviceId'>
+export type SettingsChange = VoiceChoice | Pick<Settings, 'rate'> | Pick<Settings, 'slow'>
 
 export const DEFAULT_SETTINGS: Readonly<Settings> = { prefer: 'natural', naturalId: KOKORO_VOICES[0].id, deviceId: null, rate: 1, slow: false }
 export const RATE = { min: 0.5, max: 2, step: 0.1 }
@@ -43,6 +48,8 @@ export interface Sources {
   /** Whether natural voices can be fast enough here at all. */
   naturalSupported(): Promise<boolean>
   naturalCached(): Promise<boolean>
+  /** The natural voices that can speak without downloading their file. */
+  cachedVoices(): Promise<string[]>
   speedFactor(engine: BufferEngine, voiceId: string): Promise<number>
 }
 
@@ -55,13 +62,23 @@ export class Listening {
     voiceId: null, rate: 1, deviceVoices: [], naturalVoices: [], searching: true, natural: 'checking', slow: false, progress: 0, problem: null,
   }
   #settings: Settings
+  #save: (change: SettingsChange) => void
   #sources: Sources
+  /** What everyone else speaks with: the engine, with the speed check that could not be made yet. */
+  #natural: BufferEngine
+  #unmeasured = false
+  #measuring: Promise<void> | null = null
+  /** Clips being made, which the engine is kept for. */
+  #clips = 0
   #subscribers = new Set<() => void>()
   #attempt = 0
   #started = false
 
-  constructor(sources: Sources, settings: Partial<Settings> = {}) {
+  /** `save` is called with what the reader changes, and with what was measured. Never with a voice that only fills in for another. */
+  constructor(sources: Sources, settings: Partial<Settings> = {}, save: (change: SettingsChange) => void = () => {}) {
     this.#sources = sources
+    this.#save = save
+    this.#natural = { ...sources.natural, synthesize: (...args) => this.#synthesize(...args) }
     this.#settings = { ...DEFAULT_SETTINGS, ...settings }
     this.state.rate = this.#settings.rate
   }
@@ -91,29 +108,34 @@ export class Listening {
   }
 
   engineOf(voiceId: string): VoiceEngine {
-    return KOKORO_VOICES.some((v) => v.id === voiceId) ? this.#sources.natural : this.#sources.system
+    return KOKORO_VOICES.some((v) => v.id === voiceId) ? this.#natural : this.#sources.system
   }
 
   choose(voiceId: string) {
-    if (this.engineOf(voiceId) === this.#sources.natural) Object.assign(this.#settings, { prefer: 'natural', naturalId: voiceId })
-    else Object.assign(this.#settings, { prefer: 'device', deviceId: voiceId })
+    this.#choose(this.engineOf(voiceId) === this.#natural ? { prefer: 'natural', naturalId: voiceId } : { prefer: 'device', deviceId: voiceId })
     this.#update({})
   }
 
   setRate(rate: number) {
     this.#settings.rate = rate
+    this.#save({ rate })
     this.#update({ rate })
+  }
+
+  #choose(choice: Partial<VoiceChoice>) {
+    const { prefer, naturalId, deviceId } = Object.assign(this.#settings, choice)
+    this.#save({ prefer, naturalId, deviceId })
   }
 
   /** Downloads the natural voices, which also chooses them. */
   download() {
-    this.#settings.prefer = 'natural'
+    this.#choose({ prefer: 'natural' })
     void this.#getNatural('downloading')
   }
 
   /** Loads and measures them again, after they were slow. */
   async retryNatural() {
-    this.#settings.prefer = 'natural'
+    this.#choose({ prefer: 'natural' })
     this.#update({ natural: 'starting' })
     if (await this.#sources.naturalCached()) return this.#getNatural('starting')
     this.#update({ natural: 'available' }) // gone meanwhile: the download button says how large it is
@@ -135,26 +157,71 @@ export class Listening {
 
   async #getNatural(natural: 'downloading' | 'starting') {
     const attempt = ++this.#attempt
-    const { natural: engine, speedFactor } = this.#sources
+    const { natural: engine, cachedVoices } = this.#sources
+    this.#unmeasured = false
+    this.#measuring = null
     this.#update({ natural, progress: 0, problem: null })
     try {
       await engine.ready()
       if (attempt !== this.#attempt) return
       this.#update({ natural: 'starting' })
-      let slow = true
-      for (let i = 0; slow && i < SPEED_CHECKS; i++) {
-        slow = (await speedFactor(engine, this.#settings.naturalId)) > LIVE_OK_FACTOR
-        if (attempt !== this.#attempt) return
-      }
-      const useless = slow && (await this.#hasDeviceVoice())
+      const { naturalId } = this.#settings
+      const cached = await cachedVoices()
       if (attempt !== this.#attempt) return
-      this.#settings.slow = slow
-      if (!useless) return this.#update({ natural: 'ready', slow, naturalVoices: engine.voices() })
-      this.#update({ natural: 'slow', slow })
-      engine.dispose()
+      // Only a download the reader asked for may get the file of a voice as well.
+      const voiceId = cached.includes(naturalId) || natural === 'downloading' ? naturalId : cached[0]
+      if (voiceId && (await this.#measure(voiceId))) return
+      if (attempt !== this.#attempt) return
+      this.#unmeasured = true
+      this.#update({ natural: 'ready', slow: this.#settings.slow, naturalVoices: engine.voices() })
     } catch (e) {
       if (attempt === this.#attempt) this.#update({ natural: 'failed', problem: downloadProblem(e as Error) })
     }
+  }
+
+  /** Finds out whether natural voices are fast enough, and leaves them if not. False when the file of the voice could not be had. */
+  async #measure(voiceId: string): Promise<boolean> {
+    const attempt = this.#attempt
+    const { natural: engine, speedFactor } = this.#sources
+    let slow = true
+    try {
+      for (let i = 0; slow && i < SPEED_CHECKS; i++) {
+        slow = (await speedFactor(engine, voiceId)) > LIVE_OK_FACTOR
+        if (attempt !== this.#attempt) return true
+      }
+    } catch (e) {
+      if (isNetwork(e as Error)) return false
+      throw e
+    }
+    const useless = slow && (await this.#hasDeviceVoice())
+    if (attempt !== this.#attempt) return true
+    this.#unmeasured = false
+    this.#settings.slow = slow
+    this.#save({ slow })
+    this.#update(useless ? { natural: 'slow', slow, naturalVoices: [] } : { natural: 'ready', slow, naturalVoices: engine.voices() })
+    this.#letGo()
+    return true
+  }
+
+  /** Makes a clip, after the speed check if that had to wait for a voice to be played. */
+  async #synthesize(text: string, voiceId: string, signal: AbortSignal) {
+    this.#clips++
+    try {
+      if (this.#unmeasured) {
+        // If it fails, the clip itself will tell what is wrong.
+        this.#measuring ??= this.#measure(voiceId).then(() => {}, () => {}).finally(() => (this.#measuring = null))
+        await unlessAborted(this.#measuring, signal)
+      }
+      return await this.#sources.natural.synthesize(text, voiceId, signal)
+    } finally {
+      this.#clips--
+      this.#letGo()
+    }
+  }
+
+  /** Frees the memory of voices that are too slow, once nothing is being made with them. */
+  #letGo() {
+    if (this.state.natural === 'slow' && !this.#clips) this.#sources.natural.dispose()
   }
 
   /** Whether there is a voice to read with instead, once the browser has had time to find them. */
@@ -181,4 +248,16 @@ export class Listening {
     const device = this.#deviceVoice(deviceVoices)
     return (prefer === 'natural' ? (natural ?? device) : (device ?? natural)) ?? null
   }
+}
+
+function unlessAborted(wait: Promise<void>, signal: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    if (signal.aborted) return reject(abortError())
+    const stop = () => reject(abortError())
+    signal.addEventListener('abort', stop, { once: true })
+    void wait.then(() => {
+      signal.removeEventListener('abort', stop)
+      resolve()
+    })
+  })
 }

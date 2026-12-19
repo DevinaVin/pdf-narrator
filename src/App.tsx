@@ -4,7 +4,7 @@ import { Listening } from './player/listening'
 import { voiceSources } from './player/sources'
 import { useReader } from './player/useReader'
 import { Bookmark } from './storage/bookmark'
-import { fileKey, loadSettings, saveSettings, type SavedSettings } from './storage/settings'
+import { fileKey, loadSettings, saveSettings } from './storage/settings'
 import { isStart, loadDocText, PdfError, placeOf, textOf, type PdfErrorCode, type Position, type WordRef } from './text'
 import { DropZone, useFileDrop } from './ui/DropZone'
 import { FileButton } from './ui/FileButton'
@@ -19,26 +19,16 @@ const ERROR_COPY: Record<PdfErrorCode, string> = {
 }
 const NO_TEXT = "This PDF looks like a scanned image, so there's no text to read. Scanned PDFs aren't supported yet."
 
-let settings = loadSettings()
-
-/** Saves only when something changed here, so that a tab that is merely open does not undo what was chosen in another. */
-function remember(change: Partial<SavedSettings>) {
-  const next = { ...settings, ...change }
-  if (JSON.stringify(next) !== JSON.stringify(settings)) saveSettings((settings = next))
-}
-
-const { skipHeaders: _, ...voiceSettings } = settings
+const { skipHeaders: savedSkipHeaders, ...voiceSettings } = loadSettings()
 /** Voice, speed and the natural voices, kept while documents come and go. */
-const listening = new Listening(voiceSources(), voiceSettings)
-listening.subscribe(() => remember(listening.settings))
+const listening = new Listening(voiceSources(), voiceSettings, saveSettings)
 
 /** `text` was made with the `skipHeaders` beside it. */
 type Opened = Awaited<ReturnType<typeof loadDocText>> & { id: number; name: string; skipHeaders: boolean; bookmark: Bookmark }
 
-async function load(file: File, signal: AbortSignal) {
+async function load(file: File, skipHeaders: boolean, signal: AbortSignal) {
   // Files of another known type are turned away before reading what may be gigabytes of video.
   if (file.type && file.type !== 'application/pdf' && !/\.pdf$/i.test(file.name)) throw new PdfError('corrupt')
-  const { skipHeaders } = settings
   const data = await file.arrayBuffer()
   const result = await loadDocText(data, { signal, skipHeaders })
   return { ...result, skipHeaders, bookmark: new Bookmark(fileKey(data)) } // nothing waits for the key
@@ -50,7 +40,7 @@ export function App() {
   const [error, setError] = useState<string | null>(null)
   const [picking, setPicking] = useState(false)
   const voices = useSyncExternalStore(listening.subscribe, () => listening.state)
-  const [skipHeaders, setSkipHeaders] = useState(settings.skipHeaders)
+  const [skipHeaders, setSkipHeaders] = useState(savedSkipHeaders)
   const doc = useMemo(() => opened && {
     file: opened,
     text: opened.skipHeaders === skipHeaders ? opened.text : textOf(opened.pages, { skipHeaders }),
@@ -60,6 +50,7 @@ export function App() {
   const view = useRef<PdfViewHandle>(null)
   const name = useRef<HTMLHeadingElement>(null)
   const latest = useRef({ id: 0, load: new AbortController() })
+  const latestSkipHeaders = useRef(skipHeaders)
 
   const open = useCallback(async (file: File) => {
     latest.current.load.abort() // a newer file replaces one that is still opening
@@ -69,7 +60,7 @@ export function App() {
     setLoading(file.name)
     setError(null)
     try {
-      const result = await load(file, signal)
+      const result = await load(file, latestSkipHeaders.current, signal)
       if (signal.aborted) {
         void result.doc.destroy()
         return
@@ -96,7 +87,7 @@ export function App() {
     if (opened && document.activeElement === document.body) name.current?.focus({ preventScroll: true })
   }, [opened])
 
-  /** Where an earlier visit stopped, until the reader has answered the offer to go on from there. */
+  /** Where an earlier visit stopped. */
   const [found, setFound] = useState<WordRef | null>(null)
   useEffect(() => {
     if (!opened) return
@@ -108,8 +99,13 @@ export function App() {
     }
   }, [opened])
   const resumeAt = useMemo(() => found && doc && placeOf(doc.text, found), [found, doc])
-  // The place is taken once the reader is somewhere, however that came about.
-  const offered = resumeAt && !position && reader.state === 'paused' && !isStart(doc!.text, resumeAt)
+  /** The document for which the reader has answered the offer to go on from there, or has started reading without it. */
+  const [answered, setAnswered] = useState<Opened | null>(null)
+  const active = reader.state === 'playing' || reader.state === 'loading'
+  useEffect(() => {
+    if (active) setAnswered(opened) // the system's media controls can start it too
+  }, [active, opened])
+  const offered = resumeAt && answered !== opened && !active && !isStart(doc!.text, resumeAt)
 
   useEffect(() => {
     if (!isFake) return
@@ -118,7 +114,7 @@ export function App() {
   }, [doc, position])
 
   const start = (from: Position | null) => {
-    setFound(null)
+    setAnswered(opened)
     if (!play(from)) setPicking(true)
   }
   const onPlay = (from: Position | null = null) => {
@@ -160,8 +156,7 @@ export function App() {
           current={position} onWordClick={start}
         />
       </main>
-      {/* Skipping headers can leave nothing to read. The setting must stay in reach then. */}
-      {(opened.text.sentences.length > 0 || doc.text.sentences.length > 0) && (
+      {doc.text.sentences.length > 0 && (
         <PlayerBar
           player={reader.player} state={reader.state} problem={reader.problem} listening={listening} voices={voices}
           picking={picking} onPicking={setPicking} onPlay={() => onPlay()} onPause={pause}
@@ -175,7 +170,8 @@ export function App() {
           }}
           skipHeaders={skipHeaders}
           onSkipHeaders={(skip) => {
-            remember({ skipHeaders: skip })
+            saveSettings({ skipHeaders: skip })
+            latestSkipHeaders.current = skip
             setSkipHeaders(skip)
           }}
         />

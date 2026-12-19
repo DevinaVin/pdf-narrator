@@ -97,3 +97,17 @@ export async function columnsPdf() {
   }
   return doc.save()
 }
+
+export const FOOTER = (n: number) => `Sheet ${n} of a small book about cells, with a footer that is long enough to be read for several seconds without an end`
+/** Three pages with a repeated footer that comes last, and with or without a sentence above it. */
+export async function footersPdf(body: boolean) {
+  const doc = await PDFDocument.create()
+  doc.registerFontkit(fontkit)
+  const font = await doc.embedFont(await dejavu(), { subset: true })
+  for (let n = 1; n <= 3; n++) {
+    const page = doc.addPage([612, 792])
+    if (body) page.drawText(`Page number ${n} has text.`, { x: 72, y: 600, size: 14, font })
+    page.drawText(FOOTER(n), { x: 30, y: 30, size: 8, font })
+  }
+  return doc.save()
+}

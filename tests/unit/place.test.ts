@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { textOf } from '../../src/text'
 import { isStart, movePlace, placeOf, refOf } from '../../src/text/place'
 import { build, page, spokenText } from './helpers'
 
@@ -48,6 +49,13 @@ describe('movePlace', () => {
     expect(wordsFrom(without, movePlace(withAll, footers[0], without))).toBe('Zeta eta theta.')
     expect(movePlace(withAll, footers[2], without)).toBeNull()
   })
+})
+
+it('keeps headers when there is nothing else to read', () => {
+  const only = [0, 1, 2].map((i) => page(i, [header]))
+  expect(textOf(only, { skipHeaders: true }).sentences).toEqual(textOf(only, { skipHeaders: false }).sentences)
+  expect(textOf(only, { skipHeaders: true }).sentences).not.toEqual([])
+  expect(textOf([page(0, [])], { skipHeaders: true }).sentences).toEqual([])
 })
 
 it('isStart knows the first word that is spoken, after a bullet too', () => {

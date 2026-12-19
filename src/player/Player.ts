@@ -118,7 +118,7 @@ export class Player extends EventTarget {
       ? { ...seekBy(this.#doc, durations, from, delta), offset: 0 }
       : seekBy(this.#doc, durations, from, delta)
 
-    if (delta > 0 && to.s === this.#doc.sentences.length - 1 && to.offset >= (durations.get(to.s) ?? Infinity)) return this.#finish()
+    if (delta > 0 && to.s === this.#doc.sentences.length - 1 && to.offset >= (durations.get(to.s) ?? Infinity)) return this.finish()
     if (loaded && to.s === loaded.s && to.offset >= base) {
       if (this.#seek) this.#seek.delta = delta
       this.#audio.currentTime = to.offset - base
@@ -128,7 +128,7 @@ export class Player extends EventTarget {
     // The length is a guess, so the target can be the start of the very sentence being read.
     if (delta > 0 && to.s === from.s && to.offset <= from.offset) to.s++
     const s = this.#spoken(to.s, Math.sign(delta) || 1)
-    if (s === null && delta > 0) return this.#finish()
+    if (s === null && delta > 0) return this.finish()
     const known = s === to.s && this.#clips.durations.has(s)
     this.#move({ s: s ?? this.#spoken(0, 1) ?? 0, w: -1, offset: known ? to.offset : 0 }, { from, delta })
   }
@@ -222,7 +222,9 @@ export class Player extends EventTarget {
     this.#audio.pause()
   }
 
-  #finish() {
+  /** Stops at the end, as if everything had been read. */
+  finish() {
+    if (this.#dead) return
     const s = this.#spoken(this.#doc.sentences.length - 1, -1) ?? 0
     this.#halt()
     this.#seek = null
@@ -330,7 +332,7 @@ export class Player extends EventTarget {
 
   #advance() {
     const next = this.#spoken(this.#spot.s + 1, 1)
-    if (next === null) this.#finish()
+    if (next === null) this.finish()
     else this.#play({ s: next, w: -1, offset: 0 })
   }
 

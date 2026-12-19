@@ -1,6 +1,7 @@
 import { isFake } from '../fakeMode'
 import { createFakeEngine } from '../tts/fakeEngine'
-import { createKokoroEngine, modelCached, naturalLiveSupported } from '../tts/kokoroEngine'
+import { cachedVoices, createKokoroEngine, modelCached, naturalLiveSupported } from '../tts/kokoroEngine'
+import { KOKORO_VOICES } from '../tts/voices'
 import { measureRealtimeFactor } from '../tts/speedCheck'
 import { createSystemEngine } from '../tts/systemEngine'
 import type { Sources } from './listening'
@@ -10,6 +11,7 @@ const real = (): Sources => ({
   natural: createKokoroEngine('webgpu'),
   naturalSupported: naturalLiveSupported,
   naturalCached: () => modelCached('webgpu'),
+  cachedVoices,
   speedFactor: measureRealtimeFactor,
 })
 
@@ -19,6 +21,7 @@ const fake = (): Sources => ({
   natural: Object.assign(createFakeEngine(), { dispose() {} }),
   naturalSupported: async () => true,
   naturalCached: async () => true,
+  cachedVoices: async () => KOKORO_VOICES.map((v) => v.id),
   speedFactor: async () => 0,
 })
 

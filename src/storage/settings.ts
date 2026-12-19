@@ -1,4 +1,4 @@
-import { DEFAULT_SETTINGS, RATE, type Settings } from '../player/listening'
+import { DEFAULT_SETTINGS, RATE, type Settings, type SettingsChange } from '../player/listening'
 import type { WordRef } from '../text/types'
 import { KOKORO_VOICES } from '../tts/voices'
 
@@ -35,8 +35,9 @@ export function loadSettings(): SavedSettings {
   }
 }
 
-export function saveSettings(settings: SavedSettings) {
-  attempt(() => localStorage.setItem(SETTINGS, JSON.stringify(settings)))
+/** Writes only what was changed here. The rest stays as it is stored, which may be newer: another tab can have saved it. */
+export function saveSettings(change: SettingsChange | Pick<SavedSettings, 'skipHeaders'>) {
+  attempt(() => localStorage.setItem(SETTINGS, JSON.stringify({ ...read(SETTINGS), ...change })))
 }
 
 /** Tells documents apart by their content: the SHA-256 of the bytes, as hex. Rejects where the browser offers no hashing. */

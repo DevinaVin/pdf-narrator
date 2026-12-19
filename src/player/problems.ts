@@ -1,4 +1,5 @@
-const isNetwork = (e: Error) => /fetch|network|load failed|downloaded/i.test(e.message)
+/** Something could not be downloaded, such as the file of a voice. */
+export const isNetwork = (e: Error) => /fetch|network|load failed|downloaded/i.test(e.message)
 
 /** What to tell the reader when a sentence could not be spoken. */
 export function voiceProblem(
